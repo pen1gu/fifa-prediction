@@ -1,0 +1,12 @@
+[
+  {
+    "seasonId": 864,
+    "className": "TK (Team Korea)",
+    "seasonImg": "https://ssl.nexon.com/s2/game/fc/online/obt/externalAssets/new/season/tk.png"
+  },
+  {
+    "seasonId": 100,
+    "className": "ICON TM (ICON The Moment)",
+    "seasonImg": "https://ssl.nexon.com/s2/game/fc/online/obt/externalAssets/new/season/icontm.png"
+  }
+]

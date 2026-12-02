@@ -1,0 +1,285 @@
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+HOLD = "판단 보류"
+STRONG_UP = "강한 상승"
+UP = "상승"
+WEAK_UP = "약한 상승"
+NEUTRAL = "중립"
+WEAK_DOWN = "약한 하락"
+DOWN = "하락"
+STRONG_DOWN = "강한 하락"
+
+BASE_SCORES: dict[str, Decimal] = {
+    "N-001": Decimal("35"),
+    "N-002": Decimal("-35"),
+    "N-003": Decimal("25"),
+    "N-004": Decimal("-25"),
+    "N-005": Decimal("25"),
+    "N-006": Decimal("-20"),
+    "N-007": Decimal("20"),
+    "N-008": Decimal("-20"),
+    "N-009": Decimal("0"),
+    "E-001": Decimal("-30"),
+    "E-002": Decimal("25"),
+    "E-003": Decimal("20"),
+    "E-004": Decimal("-20"),
+    "E-005": Decimal("15"),
+    "E-006": Decimal("-25"),
+    "E-007": Decimal("20"),
+    "E-008": Decimal("0"),
+    "C-001": Decimal("20"),
+    "C-002": Decimal("10"),
+    "C-003": Decimal("15"),
+    "C-004": Decimal("-15"),
+    "C-005": Decimal("-20"),
+    "C-006": Decimal("-15"),
+    "C-007": Decimal("15"),
+    "C-008": Decimal("0"),
+    "A-001": Decimal("15"),
+    "A-002": Decimal("-15"),
+    "A-003": Decimal("10"),
+    "A-004": Decimal("-10"),
+    "A-005": Decimal("20"),
+    "A-006": Decimal("-20"),
+}
+
+SOURCE_WEIGHTS: dict[str, Decimal] = {
+    "official": Decimal("1"),
+    "api": Decimal("1"),
+    "famous_creator": Decimal("0.8"),
+    "general_creator": Decimal("0.6"),
+    "unknown": Decimal("0"),
+    "community": Decimal("0"),
+}
+
+INFLUENCE_WEIGHTS: dict[str, Decimal] = {
+    "very_high": Decimal("1.5"),
+    "high": Decimal("1.2"),
+    "normal": Decimal("1"),
+    "low": Decimal("0.7"),
+}
+
+RELEVANCE_WEIGHTS: dict[str, Decimal] = {
+    "direct": Decimal("1"),
+    "same_player_season": Decimal("0.8"),
+    "other_season": Decimal("0.5"),
+    "similar": Decimal("0.3"),
+    "none": Decimal("0"),
+}
+
+_OFFICIAL_TIERS = frozenset({"official", "api"})
+_SCORE_QUANTUM = Decimal("0.0001")
+
+
+@dataclass(frozen=True)
+class ForecastFactor:
+    rule_id: str
+    evidence: str
+    source_label: str
+    score: Decimal
+    incident_key: str
+
+
+@dataclass(frozen=True)
+class ForecastResult:
+    signal: str
+    score: Decimal | None
+    factors: tuple[ForecastFactor, ...]
+
+    @property
+    def up_factors(self) -> tuple[ForecastFactor, ...]:
+        return tuple(factor for factor in self.factors if factor.score > 0)
+
+    @property
+    def down_factors(self) -> tuple[ForecastFactor, ...]:
+        return tuple(factor for factor in self.factors if factor.score < 0)
+
+
+@dataclass(frozen=True)
+class _ScoredEvent:
+    rule_id: str
+    incident_key: str
+    evidence: str
+    source_label: str
+    source_weight: Decimal
+    score: Decimal
+
+
+def hold_forecast() -> ForecastResult:
+    return ForecastResult(signal=HOLD, score=None, factors=())
+
+
+def decimal_text(value: Decimal) -> str:
+    text = format(value.quantize(_SCORE_QUANTUM), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def score_events(
+    events: list[dict],
+    *,
+    player_name: str,
+    season: str,
+    now: datetime,
+) -> ForecastResult:
+    if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
+        raise ValueError("기준 시각에 시간대가 없습니다.")
+    if _blank(player_name) or _blank(season):
+        return hold_forecast()
+    scored: list[_ScoredEvent] = []
+    for raw in events:
+        item = _score_event(raw, now)
+        if item is not None:
+            scored.append(item)
+    chosen = _dedupe(scored)
+    if not chosen:
+        return hold_forecast()
+    factors = tuple(_factor(item) for item in chosen)
+    total = _clamp(sum((factor.score for factor in factors), Decimal("0")))
+    return ForecastResult(signal=_signal(total), score=total, factors=factors)
+
+
+def _blank(value: object) -> bool:
+    return not isinstance(value, str) or value.strip() == ""
+
+
+def _dedupe(events: list[_ScoredEvent]) -> list[_ScoredEvent]:
+    kept: dict[str, _ScoredEvent] = {}
+    order: list[str] = []
+    for event in events:
+        current = kept.get(event.incident_key)
+        if current is None:
+            kept[event.incident_key] = event
+            order.append(event.incident_key)
+            continue
+        if event.source_weight > current.source_weight:
+            kept[event.incident_key] = event
+    return [kept[key] for key in order]
+
+
+def _score_event(raw: object, now: datetime) -> _ScoredEvent | None:
+    if not isinstance(raw, dict):
+        return None
+    rule_id = raw.get("rule_id")
+    incident_key = raw.get("incident_key")
+    source_tier = raw.get("source_tier")
+    influence_name = raw.get("influence")
+    relevance_name = raw.get("relevance")
+    if not all(isinstance(value, str) for value in (rule_id, incident_key, source_tier, influence_name, relevance_name)):
+        return None
+    base = BASE_SCORES.get(rule_id)
+    source_weight = SOURCE_WEIGHTS.get(source_tier)
+    relevance = RELEVANCE_WEIGHTS.get(relevance_name)
+    if base is None or source_weight is None or source_weight == 0 or relevance is None or relevance == 0:
+        return None
+    observed, observed_bad = _read_time(raw.get("observed_at"))
+    valid_until, valid_bad = _read_time(raw.get("valid_until"))
+    effective, effective_bad = _read_time(raw.get("effective_at"))
+    if observed_bad or valid_bad or effective_bad:
+        return None
+    recency = _recency(observed, valid_until, effective, now)
+    influence = _influence(source_tier, influence_name, raw.get("is_ad") is True)
+    if recency is None or influence is None:
+        return None
+    score = (base * source_weight * recency * influence * relevance).quantize(_SCORE_QUANTUM)
+    return _ScoredEvent(
+        rule_id=rule_id,
+        incident_key=incident_key,
+        evidence=raw.get("evidence") if isinstance(raw.get("evidence"), str) else "",
+        source_label=raw.get("source_label") if isinstance(raw.get("source_label"), str) else "",
+        source_weight=source_weight,
+        score=score,
+    )
+
+
+def _read_time(value: object) -> tuple[datetime | None, bool]:
+    if value is None:
+        return None, False
+    if isinstance(value, str):
+        text = value.strip()
+        if text == "":
+            return None, False
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError:
+            return None, True
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+            return None, True
+        return value, False
+    return None, True
+
+
+def _recency(
+    observed: datetime | None,
+    valid_until: datetime | None,
+    effective: datetime | None,
+    now: datetime,
+) -> Decimal | None:
+    if valid_until is not None and valid_until > now:
+        return Decimal("1")
+    anchor = effective if effective is not None else observed
+    if anchor is None:
+        return None
+    age = now - anchor
+    if age <= timedelta(hours=6):
+        return Decimal("1")
+    if age <= timedelta(hours=24):
+        return Decimal("0.8")
+    if age <= timedelta(hours=72):
+        return Decimal("0.6")
+    if age <= timedelta(days=7):
+        return Decimal("0.3")
+    return Decimal("0.1")
+
+
+def _influence(source_tier: str, name: str, is_ad: bool) -> Decimal | None:
+    if source_tier in _OFFICIAL_TIERS:
+        value = Decimal("1")
+    else:
+        found = INFLUENCE_WEIGHTS.get(name)
+        if found is None:
+            return None
+        value = found
+    if is_ad:
+        value *= Decimal("0.5")
+    return value
+
+
+def _factor(event: _ScoredEvent) -> ForecastFactor:
+    return ForecastFactor(
+        rule_id=event.rule_id,
+        evidence=event.evidence,
+        source_label=event.source_label,
+        score=event.score,
+        incident_key=event.incident_key,
+    )
+
+
+def _clamp(total: Decimal) -> Decimal:
+    if total > Decimal("100"):
+        return Decimal("100")
+    if total < Decimal("-100"):
+        return Decimal("-100")
+    return total
+
+
+def _signal(score: Decimal) -> str:
+    if score >= Decimal("60"):
+        return STRONG_UP
+    if score >= Decimal("30"):
+        return UP
+    if score >= Decimal("10"):
+        return WEAK_UP
+    if score > Decimal("-10"):
+        return NEUTRAL
+    if score > Decimal("-30"):
+        return WEAK_DOWN
+    if score > Decimal("-60"):
+        return DOWN
+    return STRONG_DOWN

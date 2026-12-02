@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>시세 알림</title>
+    <link rel="stylesheet" href="/static/board.css">
+</head>
+<body>
+<main>
+    <header>
+        <h1>시세 알림</h1>
+        {% include "partials/nav.html" %}
+    </header>
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% elif message %}
+    <p class="empty">{{ message }}</p>
+    {% else %}
+    <table>
+        <thead>
+        <tr>
+            <th>선수</th>
+            <th>spid</th>
+            <th>강화</th>
+            <th>다음 실행</th>
+            <th>현재가</th>
+            <th>그래프</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for watch in watches %}
+        <tr>
+            <td>{% for url in watch.images %}<img src="{{ url }}" alt="" width="40">{% endfor %} {{ watch.name }}</td>
+            <td>{{ watch.spid }}</td>
+            <td>{{ watch.strong }}</td>
+            <td>{{ watch.next_run_at }}</td>
+            <td>{{ watch.current_text }}</td>
+            <td>
+                <ul class="points">
+                {% for point in watch.points %}
+                    <li>{{ point.label }} {{ point.value }}</li>
+                {% endfor %}
+                </ul>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</main>
+</body>
+</html>

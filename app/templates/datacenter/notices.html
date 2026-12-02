@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1200">
+    <title>공지 | 데이터센터</title>
+    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+</head>
+<body class="dc-body">
+<header class="dc-header">
+    <h1>공지</h1>
+    <p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p>
+    {% include "datacenter/nav.html" %}
+</header>
+
+{% if error %}
+<div class="dc-error">{{ error }}</div>
+{% elif message %}
+<div class="dc-empty">{{ message }}</div>
+{% else %}
+<main class="dc-detail">
+    {% for notice in notices %}
+    <article class="dc-panel">
+        <h2 class="dc-title"><a href="{{ notice.source_url }}">{{ notice.title }}</a></h2>
+        <p class="dc-meta-line">{{ notice.source_url }}</p>
+        <p class="dc-meta-line">게시 {{ notice.posted_at }} · 수집 {{ notice.crawled_at }}</p>
+        <div class="dc-prose">{{ notice.body }}</div>
+        {% if notice.images %}
+        <div class="dc-images">
+            {% for url in notice.images %}
+            <img src="{{ url }}" alt="">
+            {% endfor %}
+        </div>
+        {% endif %}
+    </article>
+    {% endfor %}
+</main>
+{% endif %}
+</body>
+</html>

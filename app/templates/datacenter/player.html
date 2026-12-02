@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1200">
+    <title>{{ player.name }} | 선수 상세</title>
+    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+</head>
+<body class="dc-body">
+<header class="dc-header">
+    <p><a href="{{ list_href }}">목록으로</a></p>
+    <h1>
+        {% if player.season_badge %}
+        <img class="dc-season-badge" src="{{ player.season_badge }}" alt="{{ player.season }}">
+        {% elif player.season %}
+        <span class="dc-season-text">{{ player.season }}</span>
+        {% endif %}
+        {{ player.name }}
+    </h1>
+    <p>{% if player.crawled_at and player.crawled_at != '-' %}수집 {{ player.crawled_at }} · {% endif %}spid {{ player.spid }}</p>
+    {% include "datacenter/nav.html" %}
+</header>
+
+{% if collect_strongs %}
+<section class="dc-collect" id="dcCollect" data-strongs="{{ collect_strongs | join(',') }}" data-url="/datacenter/players/{{ player.spid }}/collect">
+    <p class="dc-collect-label">선수 정보를 불러오는 중입니다</p>
+    <div class="dc-collect-track" role="progressbar" aria-valuemin="0" aria-valuenow="0" aria-valuemax="{{ collect_strongs | length }}" aria-label="선수 정보를 불러오는 중입니다">
+        <div class="dc-collect-bar"></div>
+    </div>
+</section>
+{% endif %}
+
+<main class="dc-detail">
+    {% if player.grade_note %}
+    <p class="dc-missing">{{ player.grade_note }}</p>
+    {% endif %}
+    {% if player.detail_missing and not collect_strongs %}
+    <p class="dc-missing">상세 미수집</p>
+    {% endif %}
+
+    <section class="dc-hero">
+        <div class="dc-hero-photo">
+            {% if player.photo_url %}
+            <img src="{{ player.photo_url }}" alt=""
+                 onerror="this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'">
+            {% endif %}
+        </div>
+        <div>
+            <div class="dc-ovr-line">
+                <span class="dc-ovr">{{ player.display_ovr }}</span>
+                {% if player.profile and player.profile.main_pos %}
+                <span class="dc-main-pos">{{ player.profile.main_pos }}</span>
+                {% endif %}
+                <span class="dc-salary">급여 {{ player.display_salary }}</span>
+            </div>
+            <div class="info_middle">
+                {% for pos in player.display_positions %}
+                <span class="position fw">
+                    <span class="txt">{{ pos.pos }}</span>
+                    <span>{{ pos.ovr }}</span>
+                </span>
+                {% endfor %}
+                {% if player.display_foot %}
+                <div class="foot">{{ player.display_foot }}</div>
+                {% endif %}
+            </div>
+            {% if player.profile %}
+            <dl class="dc-facts">
+                {% if player.profile.birth %}<div><dt>생년월일</dt><dd>{{ player.profile.birth }}</dd></div>{% endif %}
+                {% if player.profile.height %}<div><dt>키</dt><dd>{{ player.profile.height }}</dd></div>{% endif %}
+                {% if player.profile.weight %}<div><dt>몸무게</dt><dd>{{ player.profile.weight }}</dd></div>{% endif %}
+                {% if player.profile.body %}<div><dt>체형</dt><dd>{{ player.profile.body }}</dd></div>{% endif %}
+                {% if player.profile.skill_stars is not none %}
+                <div><dt>개인기</dt><dd>{{ '★' * player.profile.skill_stars }}</dd></div>
+                {% endif %}
+                {% if player.profile.fame %}<div><dt>명성</dt><dd>{{ player.profile.fame }}</dd></div>{% endif %}
+                {% if player.profile.nation %}<div><dt>국적</dt><dd>{{ player.profile.nation }}</dd></div>{% endif %}
+                {% if player.profile.club %}<div><dt>클럽</dt><dd>{{ player.profile.club }}</dd></div>{% endif %}
+            </dl>
+            {% if player.profile.traits %}
+            <ul class="dc-traits">
+                {% for trait in player.profile.traits %}
+                <li>{{ trait }}</li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% endif %}
+        </div>
+    </section>
+
+    {% if player.grades %}
+    <nav class="dc-grades" aria-label="강화">
+        {% for grade in player.grades %}
+        <a class="dc-grade{% if grade.current %} is-current{% endif %}"
+           href="{{ detail_prefix }}/{{ player.spid }}?strong={{ grade.strong }}">
+            {{ grade.strong }}강 <span>{{ grade.bp_text }}</span>
+        </a>
+        {% endfor %}
+    </nav>
+    {% endif %}
+
+    {% if player.position_ovr %}
+    <section class="dc-panel" aria-label="포지션 능력치">
+        <h2>포지션</h2>
+        <div class="dc-pos-grid">
+            {% for item in player.position_ovr %}
+            <span class="dc-chip"><span class="txt">{{ item.pos }}</span>{{ item.ovr }}</span>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if player.team_colors.affiliation or player.team_colors.relation %}
+    <section class="dc-panel" aria-label="팀컬러">
+        {% if player.team_colors.affiliation %}
+        <h2>소속</h2>
+        <ul class="dc-name-list">
+            {% for item in player.team_colors.affiliation %}
+            <li>{{ item.name }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        {% if player.team_colors.relation %}
+        <h2>관계</h2>
+        <ul class="dc-name-list">
+            {% for item in player.team_colors.relation %}
+            <li>{{ item.name }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    <section class="dc-panel dc-price" aria-label="시세">
+        {% if player.price_points %}
+        {% if player.price_current %}
+        <p class="dc-price-current">{{ player.price_current }}</p>
+        {% endif %}
+        <p class="dc-price-range">최저 <strong id="priceMin">-</strong> · 최고 <strong id="priceMax">-</strong></p>
+        <canvas id="priceChart" class="dc-price-canvas" width="720" height="228"></canvas>
+        <div class="dc-ranges" id="priceRanges">
+            <button type="button" data-days="7">1주</button>
+            <button type="button" data-days="30">1개월</button>
+            <button type="button" data-days="90">3개월</button>
+            <button type="button" data-days="180">6개월</button>
+            <button type="button" class="is-active" data-days="365">1년</button>
+        </div>
+        <script type="application/json" id="priceJson">{{ player.price_points | tojson }}</script>
+        <script>
+            (function () {
+                var dataEl = document.getElementById("priceJson");
+                var canvas = document.getElementById("priceChart");
+                var minEl = document.getElementById("priceMin");
+                var maxEl = document.getElementById("priceMax");
+                if (!dataEl || !canvas || !canvas.getContext) {
+                    return;
+                }
+                var points = JSON.parse(dataEl.textContent);
+                var ctx = canvas.getContext("2d");
+                var line = getComputedStyle(document.documentElement).getPropertyValue("--dc-chart").trim() || "#3182f6";
+                var days = 365;
+                var hover = -1;
+                var coords = [];
+
+                function formatBp(value) {
+                    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+                }
+
+                function trace(path) {
+                    if (!coords.length) {
+                        return;
+                    }
+                    path.moveTo(coords[0].x, coords[0].y);
+                    for (var i = 0; i < coords.length - 1; i++) {
+                        var p0 = coords[i - 1] || coords[i];
+                        var p1 = coords[i];
+                        var p2 = coords[i + 1];
+                        var p3 = coords[i + 2] || p2;
+                        path.bezierCurveTo(
+                            p1.x + (p2.x - p0.x) / 6,
+                            p1.y + (p2.y - p0.y) / 6,
+                            p2.x - (p3.x - p1.x) / 6,
+                            p2.y - (p3.y - p1.y) / 6,
+                            p2.x,
+                            p2.y
+                        );
+                    }
+                }
+
+                function dot(x, y) {
+                    ctx.beginPath();
+                    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fill();
+                    ctx.lineWidth = 2.5;
+                    ctx.strokeStyle = line;
+                    ctx.stroke();
+                }
+
+                function draw() {
+                    var visible = points.slice(Math.max(0, points.length - days));
+                    var values = visible.map(function (point) { return point.value; });
+                    var low = Math.min.apply(null, values);
+                    var high = Math.max.apply(null, values);
+                    minEl.textContent = formatBp(low);
+                    maxEl.textContent = formatBp(high);
+                    var dpr = window.devicePixelRatio || 1;
+                    var width = canvas.clientWidth || 720;
+                    var height = 228;
+                    canvas.style.height = height + "px";
+                    canvas.width = Math.round(width * dpr);
+                    canvas.height = Math.round(height * dpr);
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    ctx.clearRect(0, 0, width, height);
+                    var padLeft = 8;
+                    var padRight = 8;
+                    var padTop = 28;
+                    var padBottom = 28;
+                    var span = (high - low) || 1;
+                    var head = span * 0.12;
+                    function xAt(index) {
+                        if (visible.length === 1) {
+                            return width / 2;
+                        }
+                        return padLeft + (width - padLeft - padRight) * index / (visible.length - 1);
+                    }
+                    function yAt(value) {
+                        return padTop + (height - padTop - padBottom) * (high + head - value) / (span + head * 2);
+                    }
+                    coords = visible.map(function (point, index) {
+                        return { x: xAt(index), y: yAt(point.value), point: point };
+                    });
+                    var floor = height - padBottom;
+                    ctx.beginPath();
+                    trace(ctx);
+                    ctx.lineTo(coords[coords.length - 1].x, floor);
+                    ctx.lineTo(coords[0].x, floor);
+                    ctx.closePath();
+                    var fade = ctx.createLinearGradient(0, padTop, 0, floor);
+                    fade.addColorStop(0, "rgba(49, 130, 246, 0.28)");
+                    fade.addColorStop(1, "rgba(49, 130, 246, 0)");
+                    ctx.fillStyle = fade;
+                    ctx.fill();
+                    ctx.beginPath();
+                    trace(ctx);
+                    ctx.strokeStyle = line;
+                    ctx.lineWidth = 2.5;
+                    ctx.lineJoin = "round";
+                    ctx.lineCap = "round";
+                    ctx.stroke();
+                    var focus = hover >= 0 ? coords[hover] : coords[coords.length - 1];
+                    if (hover >= 0) {
+                        ctx.beginPath();
+                        ctx.moveTo(focus.x, padTop - 8);
+                        ctx.lineTo(focus.x, floor);
+                        ctx.strokeStyle = "rgba(49, 130, 246, 0.35)";
+                        ctx.lineWidth = 1;
+                        ctx.stroke();
+                    }
+                    dot(coords[coords.length - 1].x, coords[coords.length - 1].y);
+                    if (hover >= 0) {
+                        dot(focus.x, focus.y);
+                        var label = formatBp(focus.point.value);
+                        ctx.font = "600 12px sans-serif";
+                        var box = ctx.measureText(label).width + 16;
+                        var boxX = Math.min(Math.max(focus.x - box / 2, 0), width - box);
+                        var boxY = Math.max(focus.y - 34, 0);
+                        ctx.beginPath();
+                        ctx.moveTo(boxX + 6, boxY);
+                        ctx.arcTo(boxX + box, boxY, boxX + box, boxY + 22, 6);
+                        ctx.arcTo(boxX + box, boxY + 22, boxX, boxY + 22, 6);
+                        ctx.arcTo(boxX, boxY + 22, boxX, boxY, 6);
+                        ctx.arcTo(boxX, boxY, boxX + box, boxY, 6);
+                        ctx.closePath();
+                        ctx.fillStyle = "#ffffff";
+                        ctx.shadowColor = "rgba(0, 27, 55, 0.12)";
+                        ctx.shadowBlur = 8;
+                        ctx.shadowOffsetY = 2;
+                        ctx.fill();
+                        ctx.shadowColor = "transparent";
+                        ctx.fillStyle = "#191f28";
+                        ctx.textAlign = "center";
+                        ctx.textBaseline = "middle";
+                        ctx.fillText(label, boxX + box / 2, boxY + 11);
+                    }
+                    ctx.shadowColor = "transparent";
+                    ctx.fillStyle = "#8b95a1";
+                    ctx.font = "12px sans-serif";
+                    ctx.textBaseline = "alphabetic";
+                    ctx.textAlign = "left";
+                    ctx.fillText(visible[0].label || "", xAt(0), height - 8);
+                    ctx.textAlign = "right";
+                    ctx.fillText(visible[visible.length - 1].label || "", xAt(visible.length - 1), height - 8);
+                }
+
+                canvas.addEventListener("mousemove", function (event) {
+                    var rect = canvas.getBoundingClientRect();
+                    var x = event.clientX - rect.left;
+                    var nearest = 0;
+                    var best = Infinity;
+                    coords.forEach(function (item, index) {
+                        var gap = Math.abs(item.x - x);
+                        if (gap < best) {
+                            best = gap;
+                            nearest = index;
+                        }
+                    });
+                    if (nearest !== hover) {
+                        hover = nearest;
+                        draw();
+                    }
+                });
+                canvas.addEventListener("mouseleave", function () {
+                    hover = -1;
+                    draw();
+                });
+                document.querySelectorAll("#priceRanges button").forEach(function (button) {
+                    button.addEventListener("click", function () {
+                        document.querySelectorAll("#priceRanges button").forEach(function (other) {
+                            other.classList.remove("is-active");
+                        });
+                        button.classList.add("is-active");
+                        days = Number(button.getAttribute("data-days"));
+                        hover = -1;
+                        draw();
+                    });
+                });
+                draw();
+            })();
+        </script>
+        {% else %}
+        <p class="dc-price-empty">시세 미수집</p>
+        {% endif %}
+    </section>
+
+    <section class="dc-panel dc-forecast" aria-label="시세 예측">
+        <button type="button" id="forecastButton" class="dc-forecast-button">시세 예측</button>
+        <div id="forecastResult" class="dc-forecast-result"></div>
+        <script>
+            (function () {
+                var button = document.getElementById("forecastButton");
+                var result = document.getElementById("forecastResult");
+                if (!button || !result) {
+                    return;
+                }
+                button.addEventListener("click", function () {
+                    button.disabled = true;
+                    result.replaceChildren();
+                    var statusText = "시세를 예측하는 중입니다";
+                    var label = document.createElement("p");
+                    label.className = "dc-forecast-progress-label";
+                    label.textContent = statusText;
+                    var track = document.createElement("div");
+                    track.className = "dc-forecast-progress-track";
+                    track.setAttribute("role", "progressbar");
+                    track.setAttribute("aria-label", statusText);
+                    var bar = document.createElement("div");
+                    bar.className = "dc-forecast-progress-bar";
+                    track.appendChild(bar);
+                    result.appendChild(label);
+                    result.appendChild(track);
+                    var url = "/api/players/{{ player.spid }}/forecast?strong={{ strong }}";
+                    fetch(url, { method: "POST" })
+                        .then(function (response) {
+                            return response.json().then(function (body) {
+                                return { ok: response.ok, body: body };
+                            });
+                        })
+                        .then(function (payload) {
+                            if (!payload.ok) {
+                                showError(errorText(payload.body));
+                                return;
+                            }
+                            renderForecast(payload.body);
+                        })
+                        .catch(function () {
+                            showError("시세 예측에 실패했습니다.");
+                        })
+                        .finally(function () {
+                            button.disabled = false;
+                        });
+                });
+
+                function errorText(body) {
+                    if (body && typeof body.detail === "string" && body.detail) {
+                        return body.detail;
+                    }
+                    return "시세 예측에 실패했습니다.";
+                }
+
+                function showError(message) {
+                    result.replaceChildren();
+                    var paragraph = document.createElement("p");
+                    paragraph.className = "dc-forecast-error";
+                    paragraph.textContent = message;
+                    result.appendChild(paragraph);
+                }
+
+                function renderForecast(body) {
+                    result.replaceChildren();
+                    var signal = document.createElement("p");
+                    signal.className = "dc-forecast-signal";
+                    signal.textContent = body.signal || "";
+                    var score = document.createElement("p");
+                    score.className = "dc-forecast-score";
+                    score.textContent = "종합 점수 " + (body.score == null ? "-" : body.score);
+                    result.appendChild(signal);
+                    result.appendChild(score);
+                    appendFactors("상승 요인", body.up_factors);
+                    appendFactors("하락 요인", body.down_factors);
+                }
+
+                function appendFactors(title, factors) {
+                    var heading = document.createElement("h2");
+                    heading.textContent = title;
+                    var list = document.createElement("ul");
+                    list.className = "dc-forecast-factors";
+                    (factors || []).forEach(function (factor) {
+                        var item = document.createElement("li");
+                        item.textContent = factor.rule_id + " " + factor.score + " · 출처 " + (factor.source_label || "") + " · " + (factor.evidence || "");
+                        list.appendChild(item);
+                    });
+                    result.appendChild(heading);
+                    result.appendChild(list);
+                }
+            })();
+        </script>
+    </section>
+
+    {% if player.total %}
+    <p class="dc-total">총 능력치 <strong>{{ player.total }}</strong></p>
+    {% endif %}
+
+    {% if player.summary %}
+    <section class="dc-summary-grid" aria-label="요약 능력치">
+        {% for item in player.summary %}
+        <div>
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+        </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if player.adaptations %}
+    <section class="dc-panel" aria-label="적응">
+        <h2>적응</h2>
+        <ul class="dc-name-list">
+            {% for item in player.adaptations %}
+            <li>{{ item.text }} · 성장 {{ item.grow }}</li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
+    {% if player.compare or player.compare_spids %}
+    <section class="dc-panel" aria-label="비교">
+        {% if player.compare %}
+        <h2>비교</h2>
+        <ul class="dc-name-list">
+            {% for item in player.compare %}
+            <li>
+                <a href="{{ detail_prefix }}/{{ item.spid }}?strong={{ strong }}">{{ item.spid }}{% if item.season %} · {{ item.season }}{% endif %}</a>
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        {% if player.compare_spids %}
+        <h2>비교 spid</h2>
+        <ul class="dc-name-list">
+            {% for spid in player.compare_spids %}
+            <li><a href="{{ detail_prefix }}/{{ spid }}?strong={{ strong }}">{{ spid }}</a></li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if player.abilities %}
+    <div class="dc-tabs" id="posTabs">
+        {% for key in player.abilities %}
+        <button type="button" class="dc-tab{% if loop.first %} is-active{% endif %}" data-pos="{{ key }}">{{ key }}</button>
+        {% endfor %}
+    </div>
+    <div id="posGroups"></div>
+    <script type="application/json" id="abilityJson">{{ player.abilities | tojson }}</script>
+    <script>
+        (function () {
+            var dataEl = document.getElementById("abilityJson");
+            var host = document.getElementById("posGroups");
+            var tabs = document.querySelectorAll("#posTabs .dc-tab");
+            if (!dataEl || !host) {
+                return;
+            }
+            var data = JSON.parse(dataEl.textContent);
+            function render(key) {
+                host.replaceChildren();
+                (data[key] || []).forEach(function (group) {
+                    var section = document.createElement("section");
+                    section.className = "dc-ability-group";
+                    var title = document.createElement("h3");
+                    title.textContent = group.label;
+                    var list = document.createElement("ul");
+                    (group.stats || []).forEach(function (stat) {
+                        var item = document.createElement("li");
+                        var name = document.createElement("span");
+                        var value = document.createElement("strong");
+                        name.textContent = stat.name;
+                        value.textContent = stat.value;
+                        item.appendChild(name);
+                        item.appendChild(value);
+                        list.appendChild(item);
+                    });
+                    section.appendChild(title);
+                    section.appendChild(list);
+                    host.appendChild(section);
+                });
+            }
+            tabs.forEach(function (tab) {
+                tab.addEventListener("click", function () {
+                    tabs.forEach(function (other) {
+                        other.classList.remove("is-active");
+                    });
+                    tab.classList.add("is-active");
+                    render(tab.getAttribute("data-pos"));
+                });
+            });
+            var current = document.querySelector("#posTabs .dc-tab.is-active");
+            if (current) {
+                render(current.getAttribute("data-pos"));
+            }
+        })();
+    </script>
+    {% endif %}
+
+    {% if player.career %}
+    <section class="dc-panel" aria-label="클럽 경력">
+        <h2>클럽 경력</h2>
+        <table class="dc-table">
+            <thead>
+                <tr><th>연도</th><th>클럽</th><th>임대</th></tr>
+            </thead>
+            <tbody>
+                {% for row in player.career %}
+                <tr>
+                    <td>{{ row.year }}</td>
+                    <td>{{ row.club }}</td>
+                    <td>{{ row.loan }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% endif %}
+
+    {% if player.live %}
+    <p class="dc-live">현재 {{ player.live.current or '-' }} · 최고 {{ player.live.high or '-' }} · 최저 {{ player.live.low or '-' }}</p>
+    {% endif %}
+
+    {% if player.ranker %}
+    <p class="dc-ranker-line">{{ player.ranker }}</p>
+    {% endif %}
+
+    <footer class="dc-detail-foot">
+        <span>{% if player.strong is not none %}{{ player.strong }}강 {% endif %}BP {{ player.price_text }}</span>
+        <span>평점 {{ player.rating or '-' }}</span>
+    </footer>
+</main>
+{% if collect_strongs %}
+<script src="/static/datacenter/collect.js"></script>
+{% endif %}
+</body>
+</html>

@@ -1,0 +1,11 @@
+<nav class="dc-nav" aria-label="데이터센터">
+    <a href="/datacenter/players"{% if nav_current == 'players' %} class="is-current"{% endif %}>선수</a>
+    <a href="/datacenter/cards"{% if nav_current == 'cards' %} class="is-current"{% endif %}>카드</a>
+    <a href="/datacenter/seasons"{% if nav_current == 'seasons' %} class="is-current"{% endif %}>시즌</a>
+    <a href="/datacenter/notices"{% if nav_current == 'notices' %} class="is-current"{% endif %}>공지</a>
+    <a href="/datacenter/talk"{% if nav_current == 'talk' %} class="is-current"{% endif %}>유튜버 시세</a>
+    <a href="/datacenter/daily/dailysquad"{% if nav_current == 'daily' %} class="is-current"{% endif %}>데일리</a>
+    <a href="/datacenter/watches"{% if nav_current == 'watches' %} class="is-current"{% endif %}>시세 알림</a>
+    <a href="/datacenter/judgments"{% if nav_current == 'judgments' %} class="is-current"{% endif %}>시세 판정</a>
+    <a href="/datacenter/alerts"{% if nav_current == 'alerts' %} class="is-current"{% endif %}>받은 알림</a>
+</nav>

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="/static/board.css">
+</head>
+<body>
+<main>
+    <header>
+        <h1>{{ title }}</h1>
+        {% include "partials/nav.html" %}
+    </header>
+    <p class="tabs">
+        {% for item in kinds %}
+        <a href="/daily/{{ item.kind }}">{{ item.label }}</a>
+        {% endfor %}
+    </p>
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% elif message %}
+    <p class="empty">{{ message }}</p>
+    {% else %}
+    <p class="meta">기준일 {{ snapshot_date }} · 수집 {{ crawled_at }} KST</p>
+    {% for section in sections %}
+    <h2>{{ section.title }}</h2>
+    <table>
+        <thead>
+        <tr>
+            <th></th>
+            {% for column in section.columns %}
+            <th>{{ column }}</th>
+            {% endfor %}
+        </tr>
+        </thead>
+        <tbody>
+        {% for row in section.rows %}
+        <tr>
+            <td>{% for url in row.images %}<img src="{{ url }}" alt="" width="40">{% endfor %}</td>
+            {% for column in section.columns %}
+            <td>{{ row[column] }}</td>
+            {% endfor %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endfor %}
+    {% endif %}
+</main>
+</body>
+</html>

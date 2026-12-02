@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>변수</title>
+    <link rel="stylesheet" href="/static/board.css">
+</head>
+<body>
+<main>
+    <header>
+        <h1>변수</h1>
+        {% include "partials/nav.html" %}
+    </header>
+    <p class="meta">마지막 수집 {{ last_run_at }} KST · 다음 확인 {{ next_run_at }} KST</p>
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% elif message %}
+    <p class="empty">{{ message }}</p>
+    {% else %}
+    {% for event in events %}
+    <h2>{{ event.title }}{% if event.expected %} 예상{% endif %}</h2>
+    <p>
+        {{ event.event_on }}
+        · {{ event.index_pct }}
+        · {% if event.source_url %}<a href="{{ event.source_url }}">{{ event.source_name }}</a>{% else %}{{ event.source_name }}{% endif %}
+    </p>
+    {% if event.detail %}<p>{{ event.detail }}</p>{% endif %}
+    {% if event.quotes %}
+    <table>
+        <thead>
+        <tr>
+            <th>방향</th>
+            <th>채널</th>
+            <th>영상일</th>
+            <th>대상</th>
+            <th>인용</th>
+            <th>유튜브</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for quote in event.quotes %}
+        <tr>
+            <td>{{ quote.direction }}</td>
+            <td>{{ quote.channel_name }}</td>
+            <td>{{ quote.spoken_on }}</td>
+            <td>{{ quote.subject }}</td>
+            <td>{{ quote.quote }}</td>
+            <td><a href="{{ quote.video_url }}">{{ quote.video_title }}</a></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+    <p>발언은 피온랩이 자동 자막에서 정리한 각 채널의 의견입니다.</p>
+</main>
+</body>
+</html>

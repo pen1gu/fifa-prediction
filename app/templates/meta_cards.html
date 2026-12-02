@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>카드 메타</title>
+    <link rel="stylesheet" href="/static/board.css">
+</head>
+<body>
+<main>
+    <header>
+        <h1>카드 메타</h1>
+        {% include "partials/nav.html" %}
+    </header>
+    <form method="get" action="/meta/cards">
+        <input type="text" name="name" value="{{ name }}" placeholder="선수명">
+        <button type="submit">검색</button>
+    </form>
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% elif message %}
+    <p class="empty">{{ message }}</p>
+    {% else %}
+    <table>
+        <thead>
+        <tr>
+            <th>spid</th>
+            <th>선수</th>
+            <th>시즌</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for card in cards %}
+        <tr>
+            <td>{{ card.spid }}</td>
+            <td>{{ card.name }}</td>
+            <td>{% if card.season_img %}<img src="{{ card.season_img }}" alt="" width="40">{% endif %} {{ card.season }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</main>
+</body>
+</html>

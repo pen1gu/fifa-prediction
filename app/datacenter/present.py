@@ -1,0 +1,534 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+_POSITION_GRID = (
+    "ST",
+    "LW",
+    "CF",
+    "RW",
+    "CAM",
+    "LM",
+    "CM",
+    "RM",
+    "CDM",
+    "LWB",
+    "CB",
+    "RWB",
+    "LB",
+    "SW",
+    "RB",
+    "GK",
+)
+_RANKER_LABELS = (
+    "출전",
+    "득점",
+    "도움",
+    "유효슈팅",
+    "일반슈팅",
+    "패스성공률",
+    "드리블성공률",
+    "공중볼경합성공률",
+    "가로채기",
+    "태클성공률",
+    "차단성공률",
+    "선방",
+    "평점",
+)
+_CHART_WIDTH = 720
+_CHART_HEIGHT = 240
+_CHART_PAD_LEFT = 96
+_CHART_PAD_RIGHT = 16
+_CHART_PAD_TOP = 20
+_CHART_PAD_BOTTOM = 32
+
+
+def format_bp(value: int | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value:,}"
+
+
+def season_badge_url(meta: dict | None, season_code: str | None) -> str | None:
+    if not meta:
+        return None
+    img = meta.get("season_img")
+    if isinstance(img, str) and img:
+        return img
+    if season_code:
+        return (
+            "https://ssl.nexon.com/s2/game/fc/online/obt/externalAssets/new/season/"
+            f"{season_code}.png"
+        )
+    return None
+
+
+def player_view(row: dict[str, Any], *, active_strong: int) -> dict[str, Any]:
+    meta = row.get("card_meta") or {}
+    bp_map = meta.get("bp_by_strong") or {}
+    active_price = row.get("price")
+    if active_price is None and bp_map:
+        raw = bp_map.get(str(active_strong))
+        if isinstance(raw, int):
+            active_price = raw
+    return {
+        **row,
+        "meta": meta,
+        "season_badge": season_badge_url(meta, row.get("season") or None),
+        "positions": meta.get("positions") or [],
+        "foot": meta.get("foot"),
+        "salary": meta.get("salary"),
+        "base_ovr": meta.get("base_ovr"),
+        "rating": meta.get("rating"),
+        "price_text": format_bp(active_price),
+        "bp_by_strong": {
+            int(k): v for k, v in bp_map.items() if str(k).isdigit() and v is not None
+        },
+    }
+
+
+def player_detail_view(
+    row: dict[str, Any],
+    grades: list[dict[str, Any]],
+    *,
+    active_strong: int,
+) -> dict[str, Any]:
+    view = player_view(row, active_strong=active_strong)
+    detail = _ability_detail(view["meta"])
+    profile = detail.get("profile") if detail else None
+    if not isinstance(profile, dict):
+        profile = None
+    summary = detail.get("summary") if detail else []
+    abilities = detail.get("abilities") if detail else {}
+    view["detail"] = detail
+    view["profile"] = profile
+    view["display_ovr"] = (profile or {}).get("ovr") or view.get("base_ovr") or "-"
+    view["display_salary"] = (profile or {}).get("salary") or view.get("salary") or "-"
+    view["display_positions"] = (profile or {}).get("positions") or view["positions"]
+    view["display_foot"] = (profile or {}).get("weak_foot") or view.get("foot")
+    view["summary"] = summary if isinstance(summary, list) else []
+    view["abilities"] = abilities if isinstance(abilities, dict) else {}
+    filled = detail or {}
+    view["position_ovr"] = _position_grid(filled.get("position_ovr"))
+    view["team_colors"] = _team_colors(filled.get("team_colors"))
+    view["career"] = _as_list(filled.get("career") or filled.get("club_career"))
+    view["club_career"] = view["career"]
+    view["live"] = _live(filled.get("live"))
+    view["ranker"] = _ranker_line(filled.get("ranker"))
+    price = filled.get("price") if isinstance(filled.get("price"), dict) else None
+    view["price_points"] = _price_points(price)
+    view["price_current"] = price.get("current_text") if isinstance(price, dict) else None
+    if not isinstance(view["price_current"], str) or not view["price_current"]:
+        view["price_current"] = None
+    view["price_chart"] = price_chart(price)
+    view["detail_missing"] = profile is None and price is None
+    view["total"] = _detail_total(filled.get("total"))
+    view["adaptations"] = _adaptations(filled.get("adaptations"))
+    view["compare"] = _compare_rows(filled.get("compare"))
+    view["compare_spids"] = _compare_spids(filled.get("compare_spids"))
+    view["grades"] = [
+        {
+            "strong": grade["strong"],
+            "bp_text": format_bp(grade.get("price")),
+            "current": grade["strong"] == active_strong,
+        }
+        for grade in grades
+    ]
+    return view
+
+
+def choose_collected_player(
+    rows: list[dict[str, Any]],
+    requested_strong: int,
+) -> dict[str, Any] | None:
+    indexed = _rows_by_strong(rows)
+    if not indexed:
+        return None
+    requested = indexed.get(requested_strong)
+    detail_row = _choose_detail_row(indexed, requested_strong)
+    if requested is not None:
+        return {
+            "display": requested,
+            "detail": detail_row,
+            "requested_strong": requested_strong,
+            "shown_strong": requested_strong,
+            "note": None,
+        }
+    display = detail_row if detail_row is not None else indexed[min(indexed)]
+    shown_strong = int(display["strong"])
+    return {
+        "display": display,
+        "detail": detail_row,
+        "requested_strong": requested_strong,
+        "shown_strong": shown_strong,
+        "note": f"{requested_strong}강 수집분이 없어 {shown_strong}강 수집분을 보여 줍니다.",
+    }
+
+
+def row_with_chosen_detail(choice: dict[str, Any]) -> dict[str, Any]:
+    display = dict(choice["display"])
+    detail_row = choice.get("detail")
+    if not isinstance(detail_row, dict):
+        return display
+    if _stored_detail(display) is not None:
+        return display
+    borrowed = _stored_detail(detail_row)
+    if borrowed is None:
+        return display
+    meta = dict(display.get("card_meta") or {})
+    meta["detail"] = borrowed
+    display["card_meta"] = meta
+    return display
+
+
+def list_collected_views(
+    rows: list[dict[str, Any]],
+    requested_strong: int,
+    sort: str,
+    order: str,
+) -> list[dict[str, Any]]:
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        spid = row.get("spid")
+        if isinstance(spid, bool) or not isinstance(spid, int):
+            continue
+        grouped.setdefault(spid, []).append(row)
+    chosen: list[dict[str, Any]] = []
+    for group in grouped.values():
+        choice = choose_collected_player(group, requested_strong)
+        if choice is None:
+            continue
+        row = dict(choice["display"])
+        row["grade_note"] = choice["note"]
+        chosen.append(row)
+    return _sort_collected_rows(chosen, sort, order)
+
+
+def list_card_search_views(
+    cards: list[dict[str, Any]],
+    grades: list[dict[str, Any]],
+    requested_strong: int,
+    sort: str,
+    order: str,
+) -> list[dict[str, Any]]:
+    card_spids = {
+        card.get("spid")
+        for card in cards
+        if _is_spid(card.get("spid"))
+    }
+    backed = [row for row in grades if _is_spid(row.get("spid")) and row["spid"] in card_spids]
+    collected = list_collected_views(backed, requested_strong, sort, order)
+    views = [player_view(row, active_strong=row["strong"]) for row in collected]
+    seen = {view["spid"] for view in views}
+    for card in cards:
+        spid = card.get("spid")
+        if not _is_spid(spid) or spid in seen:
+            continue
+        views.append(player_view(_card_only_row(card), active_strong=1))
+    return _sort_collected_rows(views, sort, order)
+
+
+def card_only_detail_view(card: dict[str, Any]) -> dict[str, Any]:
+    return player_detail_view(_card_only_row(card), [], active_strong=1)
+
+
+def _is_spid(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _card_only_row(card: dict[str, Any]) -> dict[str, Any]:
+    season_img = card.get("season_img")
+    meta: dict[str, Any] = {}
+    if isinstance(season_img, str) and season_img:
+        meta["season_img"] = season_img
+    name = card.get("name")
+    season = card.get("season")
+    return {
+        "spid": card.get("spid"),
+        "name": name if isinstance(name, str) else "",
+        "season": season if isinstance(season, str) else "",
+        "strong": None,
+        "price": None,
+        "photo_url": None,
+        "card_meta": meta,
+        "crawled_at": "-",
+        "grade_note": None,
+    }
+
+
+def price_chart(price: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(price, dict):
+        return None
+    points = [point for point in _as_list(price.get("points")) if isinstance(point, dict)]
+    values: list[int] = []
+    labels: list[str] = []
+    for point in points:
+        try:
+            values.append(int(point["value"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        labels.append(str(point.get("label") or ""))
+    if len(values) < 2:
+        return None
+    low = min(values)
+    high = max(values)
+    span = high - low
+    margin = max(span * 0.08, 1) if span else max(abs(low) * 0.05, 1)
+    y_min = low - margin
+    y_max = high + margin
+    plot_width = _CHART_WIDTH - _CHART_PAD_LEFT - _CHART_PAD_RIGHT
+    plot_height = _CHART_HEIGHT - _CHART_PAD_TOP - _CHART_PAD_BOTTOM
+    last_index = len(values) - 1
+
+    def x_at(index: int) -> float:
+        if last_index == 0:
+            return _CHART_PAD_LEFT + plot_width / 2
+        return _CHART_PAD_LEFT + plot_width * index / last_index
+
+    def y_at(value: int) -> float:
+        return _CHART_PAD_TOP + plot_height * (y_max - value) / (y_max - y_min)
+
+    polyline = " ".join(
+        f"{x_at(index):.1f},{y_at(value):.1f}" for index, value in enumerate(values)
+    )
+    current = price.get("current_text")
+    headline = current if isinstance(current, str) and current else format_bp(values[-1])
+    if low == high:
+        max_y = _CHART_PAD_TOP
+        min_y = _CHART_HEIGHT - _CHART_PAD_BOTTOM
+    else:
+        max_y = y_at(high)
+        min_y = y_at(low)
+    return {
+        "headline": headline,
+        "polyline": polyline,
+        "min_text": format_bp(low),
+        "max_text": format_bp(high),
+        "min_y": f"{min_y:.1f}",
+        "max_y": f"{max_y:.1f}",
+        "first_label": labels[0],
+        "last_label": labels[-1],
+        "first_x": f"{x_at(0):.1f}",
+        "last_x": f"{x_at(last_index):.1f}",
+        "view_box": f"0 0 {_CHART_WIDTH} {_CHART_HEIGHT}",
+    }
+
+
+def _as_list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _detail_total(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    return text
+
+
+def _adaptations(value: Any) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for item in _as_list(value):
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text")
+        grow = item.get("grow")
+        if not isinstance(text, str) or isinstance(grow, bool) or not isinstance(grow, int):
+            continue
+        text = text.strip()
+        if not text:
+            continue
+        items.append({"text": text, "grow": grow})
+    return items
+
+
+def _compare_rows(value: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in _as_list(value):
+        if not isinstance(item, dict):
+            continue
+        spid = item.get("spid")
+        if isinstance(spid, bool) or not isinstance(spid, int):
+            continue
+        row: dict[str, Any] = {"spid": spid}
+        season = item.get("season")
+        if isinstance(season, str) and season.strip():
+            row["season"] = season.strip()
+        rows.append(row)
+    return rows
+
+
+def _compare_spids(value: Any) -> list[int]:
+    spids: list[int] = []
+    for item in _as_list(value):
+        if isinstance(item, bool) or not isinstance(item, int):
+            continue
+        spids.append(item)
+    return spids
+
+
+def _team_colors(value: Any) -> dict[str, list]:
+    colors = value if isinstance(value, dict) else {}
+    return {
+        "affiliation": _as_list(colors.get("affiliation")),
+        "relation": _as_list(colors.get("relation")),
+    }
+
+
+def _live(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    if not any(value.get(key) for key in ("current", "high", "low")):
+        return None
+    return value
+
+
+def _position_grid(value: Any) -> list[dict[str, str]]:
+    found: dict[str, str] = {}
+    for item in _as_list(value):
+        if not isinstance(item, dict):
+            continue
+        pos = str(item.get("pos") or "").upper()
+        ovr = str(item.get("ovr") or "").strip()
+        if pos in _POSITION_GRID and ovr:
+            found[pos] = ovr
+    if not found:
+        return []
+    return [{"pos": pos, "ovr": found.get(pos, "-")} for pos in _POSITION_GRID]
+
+
+def _price_points(price: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(price, dict):
+        return []
+    points = []
+    for point in _as_list(price.get("points")):
+        if not isinstance(point, dict):
+            continue
+        try:
+            value = int(point["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        points.append({"label": str(point.get("label") or ""), "value": value})
+    return points
+
+
+def _ranker_line(value: Any) -> str | None:
+    texts = _ranker_texts(value)
+    if not texts:
+        return None
+    parts = []
+    for index, text in enumerate(texts):
+        label = _RANKER_LABELS[index] if index < len(_RANKER_LABELS) else ""
+        parts.append(f"{label} {text}".strip())
+    return " · ".join(parts)
+
+
+def _ranker_texts(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [text for item in value if (text := str(item).strip())]
+    if isinstance(value, dict):
+        cells = value.get("cells")
+        if isinstance(cells, list):
+            texts = []
+            for cell in cells:
+                if isinstance(cell, dict):
+                    text = str(cell.get("value") or "").strip()
+                else:
+                    text = str(cell).strip()
+                if text:
+                    texts.append(text)
+            return texts
+    return []
+
+
+def _ability_detail(meta: dict[str, Any]) -> dict[str, Any] | None:
+    raw = meta.get("detail")
+    if not isinstance(raw, dict) or not raw:
+        return None
+    return raw
+
+
+def _rows_by_strong(rows: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    indexed: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        strong = row.get("strong")
+        if isinstance(strong, bool) or not isinstance(strong, int):
+            continue
+        indexed[strong] = row
+    return indexed
+
+
+def _choose_detail_row(
+    indexed: dict[int, dict[str, Any]],
+    requested_strong: int,
+) -> dict[str, Any] | None:
+    requested = indexed.get(requested_strong)
+    if requested is not None and _stored_detail(requested) is not None:
+        return requested
+    first = indexed.get(1)
+    if first is not None and _stored_detail(first) is not None:
+        return first
+    for strong in sorted(indexed):
+        if _stored_detail(indexed[strong]) is not None:
+            return indexed[strong]
+    return None
+
+
+def _stored_detail(row: dict[str, Any]) -> dict[str, Any] | None:
+    meta = row.get("card_meta")
+    if not isinstance(meta, dict):
+        return None
+    return _ability_detail(meta)
+
+
+def _sort_collected_rows(
+    rows: list[dict[str, Any]],
+    sort: str,
+    order: str,
+) -> list[dict[str, Any]]:
+    descending = order == "desc"
+
+    def key(row: dict[str, Any]):
+        name = row.get("name") if isinstance(row.get("name"), str) else ""
+        season = row.get("season") if isinstance(row.get("season"), str) else ""
+        price = row.get("price")
+        if isinstance(price, bool) or not isinstance(price, int):
+            price = None
+        if sort == "name":
+            return (
+                _text_sort_key(name, descending),
+                _text_sort_key(season, False),
+                _number_sort_key(price, True),
+            )
+        if sort == "season":
+            return (
+                _text_sort_key(season, descending),
+                _text_sort_key(name, False),
+                _number_sort_key(price, True),
+            )
+        return (
+            _number_sort_key(price, descending),
+            _text_sort_key(name, False),
+            _text_sort_key(season, False),
+        )
+
+    return sorted(rows, key=key)
+
+
+def _text_sort_key(value: str, descending: bool) -> tuple:
+    text = value.strip()
+    if text == "":
+        return (1, "")
+    if descending:
+        return (0, tuple(-ord(char) for char in text.casefold()))
+    return (0, text.casefold())
+
+
+def _number_sort_key(value: int | None, descending: bool) -> tuple:
+    if value is None:
+        return (1, 0)
+    if descending:
+        return (0, -value)
+    return (0, value)

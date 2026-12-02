@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FC 온라인 시세</title>
+    <style>
+        body {
+            font-family: "Segoe UI", sans-serif;
+            margin: 0;
+            background: #f3f6fb;
+            color: #10233f;
+        }
+        main {
+            max-width: 960px;
+            margin: 0 auto;
+            padding: 32px 20px 48px;
+        }
+        h1 { margin: 0 0 8px; color: #ffffff; }
+        header {
+            background: #10233f;
+            margin: -32px -20px 24px;
+            padding: 20px 20px 16px;
+        }
+        .note { margin: 0; }
+        .note a { color: #ffffff; }
+        form {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 20px;
+        }
+        input, button {
+            font: inherit;
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e0;
+        }
+        button {
+            background: #10233f;
+            color: white;
+            border: 0;
+            cursor: pointer;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+        }
+        th, td {
+            text-align: left;
+            padding: 10px 12px;
+            border-bottom: 1px solid #d5deea;
+        }
+        th {
+            background: #10233f;
+            color: #c5d2e4;
+            font-weight: 700;
+        }
+        td.price, th.price { text-align: right; }
+        th.photo, td.photo { width: 52px; text-align: center; }
+        td.photo img {
+            display: block;
+            width: 40px;
+            height: 40px;
+            margin: 0 auto;
+            object-fit: contain;
+        }
+        th a { color: inherit; text-decoration: none; }
+        th a:hover { text-decoration: underline; }
+        .empty, .error {
+            background: white;
+            padding: 16px;
+            border-radius: 8px;
+        }
+        .error { color: #9b2c2c; }
+        code { font-size: 0.95em; }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>FC 온라인 선수 시세</h1>
+        <p class="note"><a href="/datacenter/players">데이터센터</a> · <a href="/meta/cards">카드</a> · <a href="/notices">공지</a> · <a href="/daily/dailysquad">데일리</a> · <a href="/watches">시세 알림</a></p>
+    </header>
+    <form method="get" action="/prices">
+        <input type="text" name="name" value="{{ name }}" placeholder="선수명">
+        <input type="number" name="strong" min="1" max="13" value="{{ strong }}" aria-label="강화 단계">
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="order" value="{{ order }}">
+        <button type="submit">검색</button>
+    </form>
+    {% if error %}
+    <p class="error">{{ error }}</p>
+    {% elif total == 0 %}
+    <p class="empty">적재된 선수가 없습니다. <code>poetry run python scripts/load_players.py --name 손흥민</code></p>
+    {% elif not players %}
+    <p class="empty">조건에 맞는 선수가 없습니다.</p>
+    {% else %}
+    <table>
+        <thead>
+        <tr>
+            <th class="photo">사진</th>
+            <th><a href="{{ name_sort_href }}">선수{{ name_sort_mark }}</a></th>
+            <th><a href="{{ season_sort_href }}">시즌{{ season_sort_mark }}</a></th>
+            <th>강화</th>
+            <th class="price"><a href="{{ price_sort_href }}">기준가(BP){{ price_sort_mark }}</a></th>
+            <th>수집 시각</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for player in players %}
+        <tr>
+            <td class="photo">
+                {% if player.photo_url %}
+                <img src="{{ player.photo_url }}" alt="" width="40" height="40" loading="lazy">
+                {% endif %}
+            </td>
+            <td>{{ player.name }}</td>
+            <td>{{ player.season }}</td>
+            <td>{{ player.strong }}</td>
+            <td class="price">{{ player.price_text }}</td>
+            <td>{{ player.crawled_at }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</main>
+</body>
+</html>

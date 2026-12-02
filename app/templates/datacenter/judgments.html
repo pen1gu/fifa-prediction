@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1200">
+    <title>시세 판정 | 데이터센터</title>
+    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+</head>
+<body class="dc-body">
+<header class="dc-header">
+    <h1>시세 판정</h1>
+    {% include "datacenter/nav.html" %}
+</header>
+
+{% if error %}
+<div class="dc-error">{{ error }}</div>
+{% elif message %}
+<div class="dc-empty">{{ message }}</div>
+{% else %}
+<main class="dc-detail">
+    <div class="dc-table-wrap">
+        <table class="dc-table">
+            <thead>
+            <tr>
+                <th>선수</th>
+                <th>spid</th>
+                <th>강화</th>
+                <th>시점</th>
+                <th>판정</th>
+                <th>이전 시점</th>
+                <th>현재</th>
+                <th>이전</th>
+                <th>변동</th>
+                <th>판정 시각</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for item in judgments %}
+            <tr>
+                <td>{{ item.name }}</td>
+                <td><a href="{{ item.href }}">{{ item.spid }}</a></td>
+                <td>{{ item.strong }}</td>
+                <td>{{ item.label }}</td>
+                <td>{{ item.verdict }}</td>
+                <td>{{ item.previous_label }}</td>
+                <td>{{ item.current_value }}</td>
+                <td>{{ item.previous_value }}</td>
+                <td>{{ item.pct }}</td>
+                <td>{{ item.judged_at }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</main>
+{% endif %}
+</body>
+</html>

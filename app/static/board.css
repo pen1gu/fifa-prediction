@@ -1,0 +1,65 @@
+body {
+    font-family: "Segoe UI", sans-serif;
+    margin: 0;
+    background: #f3f6fb;
+    color: #10233f;
+}
+main {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 32px 20px 48px;
+}
+header {
+    background: #10233f;
+    margin: -32px -20px 24px;
+    padding: 20px 20px 16px;
+}
+h1 { margin: 0 0 8px; color: #ffffff; }
+h2 { margin: 28px 0 8px; font-size: 1.05rem; }
+.note { margin: 0; }
+.note a { color: #ffffff; }
+form {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 20px;
+}
+input, button {
+    font: inherit;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e0;
+}
+button {
+    background: #10233f;
+    color: white;
+    border: 0;
+    cursor: pointer;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
+    margin-bottom: 12px;
+}
+th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid #d5deea;
+    vertical-align: top;
+}
+th {
+    background: #10233f;
+    color: #c5d2e4;
+    font-weight: 700;
+}
+.empty, .error, .meta {
+    background: white;
+    padding: 16px;
+    border-radius: 8px;
+}
+.error { color: #9b2c2c; }
+.meta { margin-bottom: 16px; }
+.tabs { display: flex; gap: 12px; margin-bottom: 16px; }
+.tabs a { color: #10233f; }
+code { font-size: 0.95em; }
+.points { margin: 0; padding-left: 18px; }

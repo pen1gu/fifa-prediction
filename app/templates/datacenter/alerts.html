@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1200">
+    <title>받은 알림 | 데이터센터</title>
+    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+</head>
+<body class="dc-body">
+<header class="dc-header">
+    <h1>받은 알림</h1>
+    {% include "datacenter/nav.html" %}
+</header>
+
+<form class="dc-toolbar" method="get" action="/datacenter/alerts">
+    <div class="dc-field">
+        <label for="user_id">사용자 ID</label>
+        <input id="user_id" type="text" name="user_id" value="{{ user_id }}" placeholder="1">
+    </div>
+    <button class="dc-btn" type="submit">조회</button>
+</form>
+
+{% if error %}
+<div class="dc-error">{{ error }}</div>
+{% endif %}
+
+<main class="dc-detail">
+    <section class="dc-panel">
+        <h2 class="dc-title">수신함</h2>
+        {% if inbox_message %}
+        <p class="dc-price-empty">{{ inbox_message }}</p>
+        {% elif inbox %}
+        <div class="dc-table-wrap">
+            <table class="dc-table">
+                <thead>
+                <tr>
+                    <th>선수</th>
+                    <th>spid</th>
+                    <th>강화</th>
+                    <th>방향</th>
+                    <th>시점</th>
+                    <th>전일</th>
+                    <th>현재</th>
+                    <th>변동</th>
+                    <th>기록</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for alert in inbox %}
+                <tr>
+                    <td><a href="{{ alert.href }}">{{ alert.name }}</a></td>
+                    <td>{{ alert.spid }}</td>
+                    <td>{{ alert.strong }}</td>
+                    <td>{{ alert.direction }}</td>
+                    <td>{{ alert.label }}</td>
+                    <td>{{ alert.previous_value }}</td>
+                    <td>{{ alert.current_value }}</td>
+                    <td>{{ alert.pct }}</td>
+                    <td>{{ alert.created_at }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </section>
+
+    <section class="dc-panel">
+        <h2 class="dc-title">시세 알림 전체</h2>
+        {% if error %}
+        {% elif alerts_message %}
+        <p class="dc-price-empty">{{ alerts_message }}</p>
+        {% elif alerts %}
+        <div class="dc-table-wrap">
+            <table class="dc-table">
+                <thead>
+                <tr>
+                    <th>선수</th>
+                    <th>spid</th>
+                    <th>강화</th>
+                    <th>방향</th>
+                    <th>시점</th>
+                    <th>전일</th>
+                    <th>현재</th>
+                    <th>변동</th>
+                    <th>기록</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for alert in alerts %}
+                <tr>
+                    <td><a href="{{ alert.href }}">{{ alert.name }}</a></td>
+                    <td>{{ alert.spid }}</td>
+                    <td>{{ alert.strong }}</td>
+                    <td>{{ alert.direction }}</td>
+                    <td>{{ alert.label }}</td>
+                    <td>{{ alert.previous_value }}</td>
+                    <td>{{ alert.current_value }}</td>
+                    <td>{{ alert.pct }}</td>
+                    <td>{{ alert.created_at }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </section>
+</main>
+</body>
+</html>
