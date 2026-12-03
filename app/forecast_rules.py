@@ -138,8 +138,11 @@ def score_events(
     if not chosen:
         return hold_forecast()
     factors = tuple(_factor(item) for item in chosen)
-    total = _clamp(sum((factor.score for factor in factors), Decimal("0")))
-    return ForecastResult(signal=_signal(total), score=total, factors=factors)
+    return _result_from_factors(factors)
+
+
+def add_factor(result: ForecastResult, factor: ForecastFactor) -> ForecastResult:
+    return _result_from_factors((*result.factors, factor))
 
 
 def _blank(value: object) -> bool:
@@ -259,6 +262,11 @@ def _factor(event: _ScoredEvent) -> ForecastFactor:
         score=event.score,
         incident_key=event.incident_key,
     )
+
+
+def _result_from_factors(factors: tuple[ForecastFactor, ...]) -> ForecastResult:
+    total = _clamp(sum((factor.score for factor in factors), Decimal("0")))
+    return ForecastResult(signal=_signal(total), score=total, factors=factors)
 
 
 def _clamp(total: Decimal) -> Decimal:

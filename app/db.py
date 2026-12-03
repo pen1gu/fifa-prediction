@@ -462,6 +462,14 @@ class PriceJudgmentRow:
     judged_at: datetime
 
 
+@dataclass(frozen=True)
+class ForecastRow:
+    signal: str
+    score: Decimal | None
+    factors: list
+    created_at: datetime
+
+
 NOTICE_SCHEDULE_ID = 1
 TALK_SCHEDULE_ID = 1
 _INSERT_CHUNK = 3000
@@ -985,6 +993,28 @@ def insert_forecast(
         session.commit()
 
 
+def list_forecasts(spid: int, strong: int, limit: int = 5) -> list[ForecastRow]:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    stmt = (
+        select(Forecast)
+        .where(Forecast.spid == spid, Forecast.strong == strong)
+        .order_by(Forecast.created_at.desc(), Forecast.id.desc())
+        .limit(limit)
+    )
+    with Session(engine) as session:
+        found = session.scalars(stmt).all()
+    return [
+        ForecastRow(
+            signal=row.signal,
+            score=row.score,
+            factors=list(row.factors) if isinstance(row.factors, list) else [],
+            created_at=row.created_at,
+        )
+        for row in found
+    ]
+
+
 def list_due_price_watches(now: datetime) -> list[DuePriceWatch]:
     engine = _current_engine()
     _ensure_schema(engine)
@@ -1079,6 +1109,34 @@ def list_price_judgments() -> list[PriceJudgmentRow]:
     ]
 
 
+def list_price_judgments_for(spid: int, strong: int) -> list[PriceJudgmentRow]:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    stmt = (
+        select(PriceJudgment, Card.name)
+        .outerjoin(Card, Card.spid == PriceJudgment.spid)
+        .where(PriceJudgment.spid == spid, PriceJudgment.strong == strong)
+        .order_by(PriceJudgment.judged_at.desc(), PriceJudgment.label.asc())
+    )
+    with Session(engine) as session:
+        found = session.execute(stmt).all()
+    return [
+        PriceJudgmentRow(
+            spid=int(row.spid),
+            strong=int(row.strong),
+            name=name if isinstance(name, str) and name else str(row.spid),
+            label=row.label,
+            verdict=row.verdict,
+            previous_label=row.previous_label,
+            current_value=_optional_int(row.current_value),
+            previous_value=_optional_int(row.previous_value),
+            pct=row.pct,
+            judged_at=row.judged_at,
+        )
+        for row, name in found
+    ]
+
+
 def ensure_app_user(user_id: int) -> None:
     if user_id < 1:
         raise ValueError("user_id는 1 이상이어야 합니다.")
@@ -1129,6 +1187,20 @@ def list_price_alerts() -> list[AlertInboxRow]:
     stmt = (
         select(PriceAlert, Card.name)
         .outerjoin(Card, Card.spid == PriceAlert.spid)
+        .order_by(PriceAlert.created_at.desc(), PriceAlert.id.desc())
+    )
+    with Session(engine) as session:
+        found = session.execute(stmt).all()
+    return [_alert_inbox_row(alert, name) for alert, name in found]
+
+
+def list_price_alerts_for(spid: int, strong: int) -> list[AlertInboxRow]:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    stmt = (
+        select(PriceAlert, Card.name)
+        .outerjoin(Card, Card.spid == PriceAlert.spid)
+        .where(PriceAlert.spid == spid, PriceAlert.strong == strong)
         .order_by(PriceAlert.created_at.desc(), PriceAlert.id.desc())
     )
     with Session(engine) as session:

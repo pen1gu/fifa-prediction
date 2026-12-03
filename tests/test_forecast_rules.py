@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.forecast_rules import score_events
+from app.forecast_rules import BASE_SCORES, ForecastFactor, add_factor, hold_forecast, score_events
 
 NOW = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
 
@@ -264,3 +264,32 @@ def test_recency_includes_the_boundary_and_steps_down_after_it(age, expected):
     result = _score([_event("N-003", observed_at=NOW - age)])
 
     assert result.score == expected
+
+
+def test_add_factor_rescores_hold_and_clamps_the_total():
+    factor = ForecastFactor(
+        rule_id="E-009",
+        evidence="판매 패키지에 26KB가 포함되어 공급이 늘 수 있습니다.",
+        source_label="공지",
+        score=Decimal("-12"),
+        incident_key="pack-season",
+    )
+    held = add_factor(hold_forecast(), factor)
+
+    assert "E-009" not in BASE_SCORES
+    assert held.signal == "약한 하락"
+    assert held.score == Decimal("-12")
+    assert held.factors == (factor,)
+
+    combined = add_factor(_score([_event("N-003")]), factor)
+    assert combined.score == Decimal("13")
+    assert combined.signal == "약한 상승"
+    assert [item.rule_id for item in combined.factors] == ["N-003", "E-009"]
+
+    clamped = add_factor(
+        _score([_event("N-002", incident_key=str(index)) for index in range(3)]),
+        factor,
+    )
+    assert clamped.score == Decimal("-100")
+    assert clamped.signal == "강한 하락"
+    assert [item.rule_id for item in clamped.factors] == ["N-002", "N-002", "N-002", "E-009"]

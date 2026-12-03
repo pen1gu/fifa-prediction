@@ -1,5 +1,7 @@
+import base64
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 import httpx
@@ -7,14 +9,30 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db import CardRow, PlayerRow
+from app.db import (
+    AlertInboxRow,
+    CardRow,
+    ForecastRow,
+    NoticeRow,
+    PlayerRow,
+    PriceJudgmentRow,
+    TalkEventRow,
+)
 from app.forecast_rules import BASE_SCORES
-from app.gemini_client import GeminiConfigError, GeminiRequestError, classify_events, parse_events
+from app.gemini_client import (
+    GeminiConfigError,
+    GeminiRequestError,
+    classify_events,
+    interpret_notice,
+    parse_events,
+    parse_interpretation,
+)
 from app.main import app
 from app.price_forecast import build_prompt, forecast_player
 
 SPID = 864200104
 NOW = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
+SEOUL = ZoneInfo("Asia/Seoul")
 
 
 def _row(*, name: str = "손흥민", season: str = "23TOTY") -> PlayerRow:
@@ -34,10 +52,49 @@ def _card() -> CardRow:
     return CardRow(spid=SPID, name="손흥민", season_id=864, class_name="23TOTY", season_img=None)
 
 
+def _notice(
+    title: str,
+    posted_at: datetime | None,
+    *,
+    body: str = "",
+    interpretation: dict | None = None,
+) -> NoticeRow:
+    return NoticeRow(
+        source_url=f"https://example.com/{title}",
+        title=title,
+        posted_at=posted_at,
+        body=body,
+        images=(),
+        crawled_at=NOW,
+        interpretation=interpretation,
+    )
+
+
+def _forecast_with_notices(monkeypatch, notices, season: str):
+    captured: dict = {}
+
+    def capture(prompt):
+        captured["prompt"] = prompt
+        return []
+
+    monkeypatch.setattr("app.price_forecast.classify_events", capture)
+    monkeypatch.setattr("app.price_forecast.list_notices", lambda: notices)
+    monkeypatch.setattr("app.price_forecast.list_talk_quotes", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_talk_events", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_price_judgments_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_price_alerts_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_forecasts", lambda spid, strong, limit=5: [])
+    result = forecast_player({"name": "손흥민", "season": season, "spid": SPID}, 1, now=NOW)
+    return result, captured["prompt"]
+
+
 def _silence_sources(monkeypatch):
     monkeypatch.setattr("app.price_forecast.list_notices", lambda: [])
     monkeypatch.setattr("app.price_forecast.list_talk_quotes", lambda: [])
     monkeypatch.setattr("app.price_forecast.list_talk_events", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_price_judgments_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_price_alerts_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_forecasts", lambda spid, strong, limit=5: [])
 
 
 def _capture_save(monkeypatch) -> list:
@@ -125,6 +182,137 @@ def test_prompt_lists_rules_and_forbids_scoring_and_community():
     assert "가격 숫자" in prompt
     assert "A-001" in prompt
     assert "C-008" in prompt
+
+
+def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monkeypatch):
+    captured: dict = {}
+    calls: dict = {}
+
+    def capture(prompt):
+        captured["prompt"] = prompt
+        return []
+
+    def judgments(spid, strong):
+        calls["judgments"] = (spid, strong)
+        return [
+            PriceJudgmentRow(
+                spid=spid,
+                strong=strong,
+                name="손흥민",
+                label="현재",
+                verdict="판정표식",
+                previous_label="어제",
+                current_value=990222,
+                previous_value=880111,
+                pct=Decimal("3.5"),
+                judged_at=NOW,
+            )
+        ]
+
+    def alerts(spid, strong):
+        calls["alerts"] = (spid, strong)
+        return [
+            AlertInboxRow(
+                spid=spid,
+                strong=strong,
+                name="손흥민",
+                direction="알림방향표식",
+                label="알림라벨표식",
+                current_value=990222,
+                previous_value=880111,
+                pct=Decimal("3.5"),
+                created_at=datetime(2026, 11, 13, 9, 30, tzinfo=timezone.utc),
+            )
+        ]
+
+    def forecasts(spid, strong, limit=5):
+        calls["forecasts"] = (spid, strong, limit)
+        return [
+            ForecastRow(
+                signal="과거신호표식",
+                score=Decimal("41.5"),
+                factors=[{"rule_id": "N-003", "evidence": "과거근거표식"}],
+                created_at=datetime(2026, 11, 10, 8, tzinfo=timezone.utc),
+            )
+        ]
+
+    monkeypatch.setattr("app.price_forecast.classify_events", capture)
+    monkeypatch.setattr("app.price_forecast.list_notices", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_talk_quotes", lambda: [])
+    monkeypatch.setattr(
+        "app.price_forecast.list_talk_events",
+        lambda: [
+            TalkEventRow(
+                event_key="evt-index",
+                kind="supply",
+                event_on=date(2026, 11, 1),
+                title="지수이벤트표식",
+                detail="공급",
+                expected=False,
+                source_name="공식",
+                source_url=None,
+                index_from=date(2026, 10, 3),
+                index_to=date(2026, 11, 2),
+                index_pct=Decimal("7.25"),
+                crawled_at=NOW,
+            )
+        ],
+    )
+    monkeypatch.setattr("app.price_forecast.list_price_judgments_for", judgments)
+    monkeypatch.setattr("app.price_forecast.list_price_alerts_for", alerts)
+    monkeypatch.setattr("app.price_forecast.list_forecasts", forecasts)
+
+    result = forecast_player(
+        {
+            "name": "손흥민",
+            "season": "23TOTY",
+            "spid": SPID,
+            "team_colors": {"club": [{"name": "팀컬러표식"}]},
+            "adaptations": [{"position": "적응도표식"}],
+            "compare": [{"name": "비교선수표식"}],
+            "compare_spids": [811200201],
+            "total": {"ovr": "합계표식"},
+            "rating": "등급표식",
+        },
+        4,
+        now=NOW,
+    )
+
+    prompt = captured["prompt"]
+    assert result.signal == "판단 보류"
+    assert calls == {
+        "judgments": (SPID, 4),
+        "alerts": (SPID, 4),
+        "forecasts": (SPID, 4, 5),
+    }
+    assert "팀컬러표식" in prompt
+    assert "적응도표식" in prompt
+    assert "비교선수표식" in prompt
+    assert "811200201" in prompt
+    assert "합계표식" in prompt
+    assert "등급표식" in prompt
+    assert "판정표식" in prompt
+    assert "880111" in prompt
+    assert "990222" in prompt
+    assert "3.5" in prompt
+    assert "2026-11-14T12:00:00+00:00" in prompt
+    assert "알림방향표식" in prompt
+    assert "알림라벨표식" in prompt
+    assert "2026-11-13T09:30:00+00:00" in prompt
+    assert "과거신호표식" in prompt
+    assert "41.5" in prompt
+    assert "과거근거표식" in prompt
+    assert "2026-11-10T08:00:00+00:00" in prompt
+    assert "지수이벤트표식" in prompt
+    assert "2026-10-03" in prompt
+    assert "2026-11-02" in prompt
+    assert "7.25" in prompt
+    assert "팀컬러·비교 선수는 공지·발언과 맞을 때 N-007, N-008, C-006 근거로 쓸 수 있다." in prompt
+    assert (
+        "시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), "
+        "과거 예측은 맥락이며 그 자체로 새 규칙을 만들지 마라."
+    ) in prompt
+    assert "가격 숫자 자체로 규칙을 만들지 마라" in prompt
 
 
 def test_blank_name_does_not_call_gemini(monkeypatch):
@@ -397,3 +585,334 @@ def test_detail_html_forecast_fetch_is_only_inside_click(monkeypatch):
         assert "판단 보류" not in html
         assert "강한 상승" not in html
         assert "약한 상승" not in html
+
+
+def _interpretation_body() -> dict:
+    return {
+        "summary": "주말 상점",
+        "periods": [{"label": "판매", "start": "2026-10-29", "end": None}],
+        "items": [{"name": "패키지", "per": "계정당 1", "reward": "선수"}],
+    }
+
+
+def _gemini_payload(body: dict) -> dict:
+    return {"candidates": [{"content": {"parts": [{"text": json.dumps(body, ensure_ascii=False)}]}}]}
+
+
+def test_parser_reads_notice_interpretation_and_rejects_a_missing_field():
+    parsed = parse_interpretation(_gemini_payload(_interpretation_body()))
+
+    assert parsed["summary"] == "주말 상점"
+    assert parsed["periods"] == [{"label": "판매", "start": "2026-10-29", "end": None}]
+    assert parsed["items"][0]["reward"] == "선수"
+    assert "model" not in parsed
+
+    incomplete = _interpretation_body()
+    del incomplete["items"]
+    with pytest.raises(GeminiRequestError):
+        parse_interpretation(_gemini_payload(incomplete))
+
+    wrong_type = _interpretation_body()
+    wrong_type["periods"] = [{"label": "판매", "start": 1029, "end": None}]
+    with pytest.raises(GeminiRequestError):
+        parse_interpretation(_gemini_payload(wrong_type))
+
+    with pytest.raises(GeminiRequestError):
+        parse_interpretation(_gemini_payload({**_interpretation_body(), "periods": {"label": "판매"}}))
+
+
+def test_interpret_notice_drops_a_failed_image_and_sends_the_text(monkeypatch):
+    payload = _gemini_payload(_interpretation_body())
+    seen: dict = {}
+
+    class Response:
+        def __init__(self, status_code=200, content=b"", content_type="image/png"):
+            self.status_code = status_code
+            self.content = content
+            self.headers = {"content-type": content_type}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                request = httpx.Request("GET", "https://img.example/bad.png")
+                response = httpx.Response(self.status_code, request=request)
+                raise httpx.HTTPStatusError("fail", request=request, response=response)
+
+        def json(self):
+            return payload
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, **kwargs):
+            if url.endswith("bad.png"):
+                return Response(status_code=404)
+            return Response(content=b"png-bytes", content_type="image/png")
+
+        def post(self, url, headers=None, json=None):
+            seen["url"] = url
+            seen["headers"] = headers
+            seen["body"] = json
+            return Response()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash")
+    monkeypatch.setattr("app.gemini_client.httpx.Client", Client)
+
+    result = interpret_notice(
+        title="상점",
+        posted_at=datetime(2026, 10, 28, tzinfo=timezone.utc),
+        body="본문만 남는다",
+        images=("https://img.example/bad.png", "https://img.example/ok.png"),
+    )
+
+    parts = seen["body"]["contents"][0]["parts"]
+    assert "본문만 남는다" in parts[0]["text"]
+    assert "제목, 게시일, 본문, 첨부 이미지에 있는 내용만 쓴다." in parts[0]["text"]
+    assert len(parts) == 2
+    assert parts[1]["inlineData"]["mimeType"] == "image/png"
+    assert parts[1]["inlineData"]["data"] == base64.b64encode(b"png-bytes").decode("ascii")
+    assert seen["body"]["generationConfig"]["responseMimeType"] == "application/json"
+    assert seen["body"]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
+    assert seen["body"]["generationConfig"]["responseSchema"]["required"] == ["summary", "periods", "items"]
+    assert seen["headers"]["x-goog-api-key"] == "test-key"
+    assert result["summary"] == "주말 상점"
+    assert result["model"] == "gemini-3.5-flash"
+    assert result["interpreted_at"].endswith("+00:00")
+
+
+def test_prompt_prefers_notice_interpretation_over_body(monkeypatch):
+    captured: dict = {}
+
+    def capture(prompt):
+        captured["prompt"] = prompt
+        return []
+
+    monkeypatch.setattr("app.price_forecast.classify_events", capture)
+    monkeypatch.setattr(
+        "app.price_forecast.list_notices",
+        lambda: [
+            NoticeRow(
+                source_url="https://example.com/notice",
+                title="상점 공지",
+                posted_at=NOW,
+                body="본문표식",
+                images=(),
+                crawled_at=NOW,
+                interpretation={
+                    "summary": "해석요약표식",
+                    "periods": [{"label": "판매", "start": "2026-10-29", "end": None}],
+                    "items": [{"name": "패키지표식", "per": "1", "reward": "선수"}],
+                },
+            )
+        ],
+    )
+    monkeypatch.setattr("app.price_forecast.list_talk_quotes", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_talk_events", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_price_judgments_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_price_alerts_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_forecasts", lambda spid, strong, limit=5: [])
+
+    forecast_player({"name": "손흥민", "season": "23TOTY", "spid": SPID}, 1, now=NOW)
+
+    prompt = captured["prompt"]
+    assert "해석요약표식" in prompt
+    assert "패키지표식" in prompt
+    assert "본문표식" in prompt
+    assert (
+        "공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. "
+        "해석에 없는 규칙을 만들지 마라."
+    ) in prompt
+
+
+def test_prompt_keeps_notices_posted_within_seven_days(monkeypatch):
+    _result, prompt = _forecast_with_notices(
+        monkeypatch,
+        [
+            _notice("여드레전표식", NOW - timedelta(days=8)),
+            _notice("엿새전표식", NOW - timedelta(days=6)),
+            _notice("이레전표식", NOW - timedelta(days=7)),
+            _notice("이레다음초표식", NOW - timedelta(days=7, seconds=1)),
+            _notice("시각없음표식", None),
+            _notice("시간대없음표식", datetime(2026, 11, 14, 12)),
+            _notice("서울이레표식", datetime(2026, 11, 7, 21, tzinfo=SEOUL)),
+            _notice("서울이레전표식", datetime(2026, 11, 7, 20, 59, 59, tzinfo=SEOUL)),
+            _notice("미래표식", NOW + timedelta(seconds=1)),
+        ],
+        "23TOTY",
+    )
+
+    assert "엿새전표식" in prompt
+    assert "이레전표식" in prompt
+    assert "서울이레표식" in prompt
+    assert "여드레전표식" not in prompt
+    assert "이레다음초표식" not in prompt
+    assert "시각없음표식" not in prompt
+    assert "시간대없음표식" not in prompt
+    assert "서울이레전표식" not in prompt
+    assert "미래표식" not in prompt
+    assert "E-009" not in BASE_SCORES
+    assert "E-009" not in prompt
+
+
+def test_empty_classification_adds_pack_season_weak_down(monkeypatch):
+    result, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("확정패키지", NOW, body="DR, 26KB 10~11강 확정 패키지")],
+        "26KB",
+    )
+
+    assert len(result.factors) == 1
+    factor = result.factors[0]
+    assert factor.rule_id == "E-009"
+    assert factor.incident_key == "pack-season"
+    assert factor.score == Decimal("-12")
+    assert factor.evidence == "판매 패키지에 26KB가 포함되어 공급이 늘 수 있습니다."
+    assert factor.source_label == "확정패키지"
+    assert result.score == Decimal("-12")
+    assert result.signal == "약한 하락"
+
+
+def test_parenthetical_season_uses_the_code_before_the_mark(monkeypatch):
+    result, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("괄호공지", NOW - timedelta(days=7), body="DR, 26KB 10~11강 확정 패키지")],
+        "26KB (11강)",
+    )
+
+    assert result.factors[0].evidence == "판매 패키지에 26KB가 포함되어 공급이 늘 수 있습니다."
+    assert result.score == Decimal("-12")
+    assert result.signal == "약한 하락"
+
+
+def test_pack_season_older_than_seven_days_adds_no_factor(monkeypatch):
+    result, prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("오래된패키지", NOW - timedelta(days=8), body="DR, 26KB 10~11강 확정 패키지")],
+        "26KB",
+    )
+
+    assert "오래된패키지" not in prompt
+    assert result.factors == ()
+    assert result.score is None
+    assert result.signal == "판단 보류"
+
+
+def test_season_far_from_pack_keyword_adds_no_factor(monkeypatch):
+    body = "의뢰 조건 DR, 26KB, 26TOTS" + ("나열" * 30) + "판매 패키지"
+    result, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("먼시즌", NOW, body=body)],
+        "26KB",
+    )
+
+    assert result.factors == ()
+    assert result.score is None
+    assert result.signal == "판단 보류"
+
+
+def test_pack_window_counts_forty_eight_characters_without_whitespace(monkeypatch):
+    inside, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("안쪽", NOW, body="26KB" + ("\n" * 80) + ("가" * 44) + "패키지")],
+        "26KB",
+    )
+    outside, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("바깥", NOW, body="26KB" + ("가" * 45) + "선수팩")],
+        "26KB",
+    )
+
+    assert inside.score == Decimal("-12")
+    assert inside.signal == "약한 하락"
+    assert outside.factors == ()
+    assert outside.signal == "판단 보류"
+
+
+def test_interpretation_item_token_adds_pack_season_factor(monkeypatch):
+    reward, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [
+            _notice(
+                "보상공지",
+                NOW,
+                body="",
+                interpretation={"items": [{"name": "구성", "per": "1", "reward": "UC 선수"}]},
+            )
+        ],
+        "UC",
+    )
+    named, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [
+            _notice(
+                "이름공지",
+                NOW,
+                body="",
+                interpretation={"items": [{"name": "UC 선수", "reward": "꾸밈"}]},
+            )
+        ],
+        "UC",
+    )
+
+    assert len(reward.factors) == 1
+    assert reward.factors[0].score == Decimal("-12")
+    assert reward.factors[0].evidence == "판매 패키지에 UC가 포함되어 공급이 늘 수 있습니다."
+    assert reward.factors[0].source_label == "보상공지"
+    assert reward.signal == "약한 하락"
+    assert named.factors[0].source_label == "이름공지"
+    assert named.score == Decimal("-12")
+
+
+def test_season_token_does_not_match_inside_a_longer_code(monkeypatch):
+    body, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("본문유클", NOW, body="26UCL 선수팩")],
+        "UC",
+    )
+    reward, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [
+            _notice(
+                "보상유클",
+                NOW,
+                body="",
+                interpretation={"items": [{"name": "상자", "reward": "26UCL 선수"}]},
+            )
+        ],
+        "UC",
+    )
+    tots, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("토츠본문", NOW, body="26TOTS 패키지")],
+        "TOTS",
+    )
+
+    assert body.factors == ()
+    assert body.signal == "판단 보류"
+    assert reward.factors == ()
+    assert tots.factors == ()
+
+
+def test_pack_season_factor_uses_only_the_latest_notice(monkeypatch):
+    result, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [
+            _notice("이전패키지", NOW - timedelta(days=3), body="DR, 26KB 10~11강 확정 패키지"),
+            _notice("최근패키지", NOW - timedelta(days=1), body="26KB 선수팩"),
+            _notice("더이전패키지", NOW - timedelta(days=6), body="26KB 패키지"),
+        ],
+        "26KB",
+    )
+
+    assert len(result.factors) == 1
+    assert result.factors[0].source_label == "최근패키지"
+    assert result.factors[0].incident_key == "pack-season"
+    assert result.score == Decimal("-12")
+    assert result.signal == "약한 하락"
