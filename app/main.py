@@ -43,8 +43,12 @@ def prices(
     strong: int = Query(default=1, ge=VIEW_MIN_STRONG, le=MAX_STRONG),
     sort: str = Query(default="price", pattern="^(name|season|price)$"),
     order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    page: int = Query(default=1, ge=1),
 ):
-    players, total, error = _load(name, strong, sort, order)
+    page_size = 100
+    offset = (page - 1) * page_size
+    players, total, filtered_count, error = _load(name, strong, sort, order, page_size, offset)
+    total_pages = (filtered_count + page_size - 1) // page_size if filtered_count > 0 else 1
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -55,6 +59,10 @@ def prices(
             "order": order,
             "players": players,
             "total": total,
+            "filtered_count": filtered_count,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
             "error": error,
             "name_sort_href": _sort_href(name, strong, "name", sort, order),
             "season_sort_href": _sort_href(name, strong, "season", sort, order),
@@ -72,12 +80,20 @@ def players_api(
     strong: int = Query(default=1, ge=VIEW_MIN_STRONG, le=MAX_STRONG),
     sort: str = Query(default="price", pattern="^(name|season|price)$"),
     order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=1000),
 ):
-    players, total, error = _load(name, strong, sort, order)
+    offset = (page - 1) * page_size
+    players, total, filtered_count, error = _load(name, strong, sort, order, page_size, offset)
     if error:
-        return {"error": error, "total": 0, "players": []}
+        return {"error": error, "total": 0, "filtered_count": 0, "players": []}
+    total_pages = (filtered_count + page_size - 1) // page_size if filtered_count > 0 else 1
     return {
         "total": total,
+        "filtered_count": filtered_count,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
         "players": [
             {
                 "name": player["name"],
@@ -462,11 +478,11 @@ def _kst_date(moment) -> str:
     return moment.astimezone(KST).strftime("%Y-%m-%d")
 
 
-def _load(name: str, strong: int, sort: str, order: str):
+def _load(name: str, strong: int, sort: str, order: str, limit: int, offset: int):
     try:
-        rows, total = list_players(name.strip(), strong, sort, order)
+        rows, total, filtered_count = list_players(name.strip(), strong, sort, order, limit, offset)
     except SQLAlchemyError as exc:
-        return [], 0, f"PostgreSQL에 연결하지 못했습니다: {exc}"
+        return [], 0, 0, f"PostgreSQL에 연결하지 못했습니다: {exc}"
     players = [
         {
             "spid": row.spid,
@@ -483,7 +499,7 @@ def _load(name: str, strong: int, sort: str, order: str):
         }
         for row in rows
     ]
-    return players, total, None
+    return players, total, filtered_count, None
 
 
 def _sort_href(name: str, strong: int, column: str, current_sort: str, current_order: str) -> str:

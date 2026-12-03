@@ -36,7 +36,7 @@
     {% if error %}
     <span class="dc-error-inline">{{ error }}</span>
     {% else %}
-    검색 결과 <strong>{{ result_count }}</strong>명 · 수집 선수 <strong>{{ total }}</strong>명
+    검색 결과 <strong>{{ filtered_count }}</strong>명 (페이지 {{ page }}/{{ total_pages }}) · 전체 선수 <strong>{{ total }}</strong>명
     {% endif %}
 </div>
 
@@ -52,6 +52,30 @@
 </div>
 {% else %}
 {% include "datacenter/player_list.html" %}
+
+{% if total_pages > 1 %}
+<div style="margin: 20px 0; text-align: center;">
+    {% if page > 1 %}
+    <a href="?name={{ name }}&strong={{ strong }}&sort={{ sort }}&order={{ order }}&page={{ page - 1 }}" class="dc-btn" style="margin: 0 5px;">이전</a>
+    {% endif %}
+    
+    {% for p in range(1, total_pages + 1) %}
+        {% if p == page %}
+        <strong style="margin: 0 5px; padding: 5px 10px;">{{ p }}</strong>
+        {% elif (p <= 3) or (p >= total_pages - 2) or (p >= page - 2 and p <= page + 2) %}
+        <a href="?name={{ name }}&strong={{ strong }}&sort={{ sort }}&order={{ order }}&page={{ p }}" style="margin: 0 5px; padding: 5px 10px;">{{ p }}</a>
+        {% elif p == 4 and page > 6 %}
+        <span style="margin: 0 5px;">...</span>
+        {% elif p == total_pages - 3 and page < total_pages - 5 %}
+        <span style="margin: 0 5px;">...</span>
+        {% endif %}
+    {% endfor %}
+    
+    {% if page < total_pages %}
+    <a href="?name={{ name }}&strong={{ strong }}&sort={{ sort }}&order={{ order }}&page={{ page + 1 }}" class="dc-btn" style="margin: 0 5px;">다음</a>
+    {% endif %}
+</div>
+{% endif %}
 {% endif %}
 </div>
 </div>

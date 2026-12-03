@@ -282,32 +282,62 @@ def list_players(
     strong: int,
     sort: str = "price",
     order: str = "desc",
+    limit: int = 100,
+    offset: int = 0,
 ) -> tuple[list[PlayerRow], int]:
     engine = _current_engine()
     _ensure_schema(engine)
-    listed = select(Player).where(Player.strong == strong)
+    listed = select(
+        Player.spid,
+        Player.name,
+        Player.season,
+        Player.strong,
+        Player.price,
+        Player.photo_url,
+        Player.crawled_at,
+    ).where(Player.strong == strong)
     if name != "":
         listed = listed.where(Player.name.ilike(f"%{name}%"))
-    listed = listed.order_by(*_order_by(sort, order))
+    
+    count_query = select(func.count()).select_from(Player).where(Player.strong == strong)
+    if name != "":
+        count_query = count_query.where(Player.name.ilike(f"%{name}%"))
+    
+    listed = listed.order_by(*_order_by(sort, order)).limit(limit).offset(offset)
     with Session(engine) as session:
         total = session.scalar(select(func.count()).select_from(Player))
-        rows = session.scalars(listed).all()
-        players = [_player_to_row(row) for row in rows]
-    return players, int(total or 0)
+        filtered_count = session.scalar(count_query)
+        rows = session.execute(listed).all()
+        players = [_tuple_to_player_row(row) for row in rows]
+    return players, int(total or 0), int(filtered_count or 0)
 
 
-def list_datacenter_players(name: str) -> tuple[list[PlayerRow], int]:
+def list_datacenter_players(name: str, limit: int = 100, offset: int = 0) -> tuple[list[PlayerRow], int, int]:
     engine = _current_engine()
     _ensure_schema(engine)
-    listed = select(Player)
+    listed = select(
+        Player.spid,
+        Player.name,
+        Player.season,
+        Player.strong,
+        Player.price,
+        Player.photo_url,
+        Player.crawled_at,
+    )
     if name != "":
         listed = listed.where(Player.name.ilike(f"%{name}%"))
-    listed = listed.order_by(Player.spid.asc(), Player.strong.asc())
+    
+    count_query = select(func.count(func.distinct(Player.spid)))
+    if name != "":
+        count_query = count_query.where(Player.name.ilike(f"%{name}%"))
+    
+    listed = listed.order_by(Player.spid.asc(), Player.strong.asc()).limit(limit).offset(offset)
     with Session(engine) as session:
         total = session.scalar(select(func.count(func.distinct(Player.spid))))
-        rows = session.scalars(listed).all()
-        players = [_player_to_row(row) for row in rows]
-    return players, int(total or 0)
+        filtered_count = session.scalar(count_query)
+        rows = session.execute(listed).all()
+        players = [_tuple_to_player_row(row) for row in rows]
+    return players, int(total or 0), int(filtered_count or 0)
 
 
 def get_player(spid: int, strong: int) -> PlayerRow | None:
@@ -1261,13 +1291,21 @@ def list_player_grades_for_spids(spids: list[int]) -> list[PlayerRow]:
     engine = _current_engine()
     _ensure_schema(engine)
     stmt = (
-        select(Player)
+        select(
+            Player.spid,
+            Player.name,
+            Player.season,
+            Player.strong,
+            Player.price,
+            Player.photo_url,
+            Player.crawled_at,
+        )
         .where(Player.spid.in_(spids))
         .order_by(Player.spid.asc(), Player.strong.asc())
     )
     with Session(engine) as session:
-        rows = session.scalars(stmt).all()
-        return [_player_to_row(row) for row in rows]
+        rows = session.execute(stmt).all()
+        return [_tuple_to_player_row(row) for row in rows]
 
 
 def _bind_engine(url: str) -> Engine:
@@ -1402,6 +1440,20 @@ def _player_to_row(player: Player) -> PlayerRow:
         photo_url=player.photo_url,
         card_meta=player.card_meta,
         crawled_at=player.crawled_at,
+    )
+
+
+def _tuple_to_player_row(row: tuple) -> PlayerRow:
+    """Convert a tuple from a column-select query to PlayerRow (without card_meta)."""
+    return PlayerRow(
+        spid=int(row[0]),
+        name=row[1],
+        season=row[2],
+        strong=int(row[3]),
+        price=_price_to_int(row[4]),
+        photo_url=row[5],
+        card_meta=None,
+        crawled_at=row[6],
     )
 
 
