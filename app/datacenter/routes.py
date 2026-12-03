@@ -105,11 +105,11 @@ def _sort_href(
     return f"{base_path}?{query}"
 
 
-def _load_local_players(name: str, strong: int, sort: str, order: str):
+def _load_local_players(name: str, strong: int, sort: str, order: str, limit: int, offset: int):
     try:
-        rows, total = list_datacenter_players(name.strip())
+        rows, total, filtered_count = list_datacenter_players(name.strip(), limit, offset)
     except SQLAlchemyError as exc:
-        return [], 0, f"PostgreSQL에 연결하지 못했습니다: {exc}"
+        return [], 0, 0, f"PostgreSQL에 연결하지 못했습니다: {exc}"
     picked = list_collected_views(
         [_row_dict(row) for row in rows],
         strong,
@@ -117,7 +117,7 @@ def _load_local_players(name: str, strong: int, sort: str, order: str):
         order,
     )
     players = [player_view(row, active_strong=row["strong"]) for row in picked]
-    return players, total, None
+    return players, total, filtered_count, None
 
 
 def _load_player_choice(spid: int, strong: int):
@@ -215,8 +215,12 @@ def datacenter_players_local(
     strong: int = Query(default=1, ge=VIEW_MIN_STRONG, le=MAX_STRONG),
     sort: str = Query(default="price", pattern="^(name|season|price)$"),
     order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    page: int = Query(default=1, ge=1),
 ):
-    players, total, error = _load_local_players(name, strong, sort, order)
+    page_size = 100
+    offset = (page - 1) * page_size
+    players, total, filtered_count, error = _load_local_players(name, strong, sort, order, page_size, offset)
+    total_pages = (filtered_count + page_size - 1) // page_size if filtered_count > 0 else 1
     base = str(request.url.path)
     return templates.TemplateResponse(
         request,
@@ -228,7 +232,11 @@ def datacenter_players_local(
             "order": order,
             "players": players,
             "total": total,
+            "filtered_count": filtered_count,
             "result_count": len(players),
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
             "error": error,
             "form_action": base,
             "nav_current": "players",
