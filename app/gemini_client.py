@@ -1,5 +1,8 @@
+import base64
 import json
 import os
+from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 import httpx
 
@@ -8,6 +11,16 @@ from app.db import load_env_file
 DEFAULT_MODEL = "gemini-3.5-flash"
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _TIMEOUT = 90.0
+_MAX_NOTICE_IMAGES = 6
+_MAX_IMAGE_BYTES = 4_000_000
+_EXTENSION_MIME = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+}
 _EVENT_FIELDS = (
     "rule_id",
     "incident_key",
@@ -57,6 +70,37 @@ _RESPONSE_SCHEMA = {
     },
     "required": ["events"],
 }
+_NOTICE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "summary": {"type": "STRING"},
+        "periods": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "label": {"type": "STRING"},
+                    "start": {"type": "STRING", "nullable": True},
+                    "end": {"type": "STRING", "nullable": True},
+                },
+                "required": ["label", "start", "end"],
+            },
+        },
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "per": {"type": "STRING"},
+                    "reward": {"type": "STRING"},
+                },
+                "required": ["name", "per", "reward"],
+            },
+        },
+    },
+    "required": ["summary", "periods", "items"],
+}
 
 
 class GeminiError(Exception):
@@ -101,6 +145,50 @@ def classify_events(prompt: str) -> list[dict]:
     return parse_events(payload)
 
 
+def interpret_notice(
+    *,
+    title: str,
+    posted_at: datetime | None,
+    body: str,
+    images: tuple[str, ...],
+) -> dict:
+    load_env_file()
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise GeminiConfigError("GEMINI_API_KEY가 없습니다.")
+    model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as client:
+            parts = [{"text": _notice_prompt(title, posted_at, body)}]
+            parts.extend(_inline_images(client, images))
+            response = client.post(
+                _ENDPOINT.format(model=model),
+                headers={"x-goog-api-key": api_key},
+                json={
+                    "contents": [{"role": "user", "parts": parts}],
+                    "generationConfig": {
+                        "responseMimeType": "application/json",
+                        "responseSchema": _NOTICE_SCHEMA,
+                        "thinkingConfig": {"thinkingBudget": 0},
+                    },
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except GeminiRequestError:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+    parsed = parse_interpretation(payload)
+    return {
+        "summary": parsed["summary"],
+        "periods": parsed["periods"],
+        "items": parsed["items"],
+        "model": model,
+        "interpreted_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def parse_events(payload: dict) -> list[dict]:
     if not isinstance(payload, dict):
         raise GeminiRequestError("Gemini 응답 형식이 아닙니다.")
@@ -114,6 +202,29 @@ def parse_events(payload: dict) -> list[dict]:
     if not isinstance(events, list):
         raise GeminiRequestError("Gemini 응답에 events가 없습니다.")
     return [_parse_event(event) for event in events]
+
+
+def parse_interpretation(payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise GeminiRequestError("Gemini 응답 형식이 아닙니다.")
+    try:
+        decoded = json.loads(_candidate_text(payload))
+    except json.JSONDecodeError as exc:
+        raise GeminiRequestError("Gemini 응답 JSON을 읽지 못했습니다.") from exc
+    if not isinstance(decoded, dict):
+        raise GeminiRequestError("Gemini 응답 형식이 아닙니다.")
+    for field in ("summary", "periods", "items"):
+        if field not in decoded:
+            raise GeminiRequestError("필수 필드가 없습니다.")
+    if not isinstance(decoded["summary"], str):
+        raise GeminiRequestError("필수 필드가 없습니다.")
+    if not isinstance(decoded["periods"], list) or not isinstance(decoded["items"], list):
+        raise GeminiRequestError("Gemini 응답 형식이 아닙니다.")
+    return {
+        "summary": decoded["summary"],
+        "periods": [_parse_period(period) for period in decoded["periods"]],
+        "items": [_parse_item(item) for item in decoded["items"]],
+    }
 
 
 def _candidate_text(payload: dict) -> str:
@@ -150,3 +261,82 @@ def _parse_event(event: object) -> dict:
     if not isinstance(event["is_ad"], bool):
         raise GeminiRequestError("필수 필드가 없습니다.")
     return {field: event[field] for field in _EVENT_FIELDS}
+
+
+def _notice_prompt(title: str, posted_at: datetime | None, body: str) -> str:
+    posted = posted_at.isoformat() if posted_at is not None else "없음"
+    return (
+        "공지에서 판매 기간과 상점 구성을 해석한다. 출력은 summary, periods, items뿐이다.\n"
+        "제목, 게시일, 본문, 첨부 이미지에 있는 내용만 쓴다.\n"
+        "상점 판매 구성이 입력에 없으면 items에 넣지 않는다.\n"
+        "10/29(목) 같은 날짜는 게시일과 요일로 연도를 정한다.\n"
+        "판매 종료일과 사용 마감·대체 지급일을 기간 항목으로 나눈다.\n"
+        "start와 end는 YYYY-MM-DD이거나 null이다.\n"
+        f"제목: {title}\n"
+        f"게시일: {posted}\n"
+        f"본문:\n{body}"
+    )
+
+
+def _inline_images(client: httpx.Client, images: tuple[str, ...]) -> list[dict]:
+    parts: list[dict] = []
+    for url in images[:_MAX_NOTICE_IMAGES]:
+        part = _inline_image(client, url)
+        if part is not None:
+            parts.append(part)
+    return parts
+
+
+def _inline_image(client: httpx.Client, url: str) -> dict | None:
+    try:
+        response = client.get(url, follow_redirects=True)
+        response.raise_for_status()
+    except httpx.HTTPError:
+        # 다운로드에 실패한 이미지는 그 장만 빼고 해석한다.
+        return None
+    mime = _image_mime(response.headers.get("content-type", ""), url)
+    if mime is None or len(response.content) > _MAX_IMAGE_BYTES:
+        return None
+    encoded = base64.b64encode(response.content).decode("ascii")
+    return {"inlineData": {"mimeType": mime, "data": encoded}}
+
+
+def _image_mime(content_type: str, url: str) -> str | None:
+    media = content_type.split(";", 1)[0].strip().lower()
+    if media.startswith("image/"):
+        return media
+    if media:
+        return None
+    return _mime_from_url(url)
+
+
+def _mime_from_url(url: str) -> str:
+    path = urlparse(url).path.lower()
+    dot = path.rfind(".")
+    suffix = path[dot:] if dot >= 0 else ""
+    return _EXTENSION_MIME.get(suffix, "image/jpeg")
+
+
+def _parse_period(period: object) -> dict:
+    if not isinstance(period, dict):
+        raise GeminiRequestError("Gemini 응답 형식이 아닙니다.")
+    for field in ("label", "start", "end"):
+        if field not in period:
+            raise GeminiRequestError("필수 필드가 없습니다.")
+    if not isinstance(period["label"], str):
+        raise GeminiRequestError("필수 필드가 없습니다.")
+    for field in ("start", "end"):
+        if period[field] is not None and not isinstance(period[field], str):
+            raise GeminiRequestError("필수 필드가 없습니다.")
+    return {"label": period["label"], "start": period["start"], "end": period["end"]}
+
+
+def _parse_item(item: object) -> dict:
+    if not isinstance(item, dict):
+        raise GeminiRequestError("Gemini 응답 형식이 아닙니다.")
+    for field in ("name", "per", "reward"):
+        if field not in item:
+            raise GeminiRequestError("필수 필드가 없습니다.")
+        if not isinstance(item[field], str):
+            raise GeminiRequestError("필수 필드가 없습니다.")
+    return {"name": item["name"], "per": item["per"], "reward": item["reward"]}

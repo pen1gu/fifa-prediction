@@ -82,6 +82,7 @@ class Notice(Base):
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     body: Mapped[str] = mapped_column(Text, nullable=False)
     images: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    interpretation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -353,6 +354,7 @@ class NoticeRow:
     body: str
     images: tuple[str, ...]
     crawled_at: datetime
+    interpretation: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -624,6 +626,7 @@ def upsert_notices(rows: list[NoticeRow]) -> int:
             "posted_at": row.posted_at,
             "body": row.body,
             "images": list(row.images),
+            "interpretation": row.interpretation,
             "crawled_at": row.crawled_at,
         }
         for row in rows
@@ -646,9 +649,26 @@ def list_notices() -> list[NoticeRow]:
             body=row.body,
             images=_stored_urls(row.images),
             crawled_at=row.crawled_at,
+            interpretation=_stored_interpretation(row.interpretation),
         )
         for row in rows
     ]
+
+
+def save_notice_interpretation(source_url: str, interpretation: dict) -> None:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    statement = (
+        update(Notice)
+        .where(Notice.source_url == source_url)
+        .values(interpretation=interpretation)
+    )
+    with Session(engine) as session:
+        result = session.execute(statement)
+        if result.rowcount != 1:
+            session.rollback()
+            raise RuntimeError("공지 해석을 갱신하지 못했습니다.")
+        session.commit()
 
 
 def get_notice_schedule() -> NoticeScheduleRow | None:
@@ -1283,6 +1303,9 @@ def _ensure_schema(engine: Engine) -> None:
         )
         connection.execute(text("ALTER TABLE notices ADD COLUMN IF NOT EXISTS images JSONB"))
         connection.execute(
+            text("ALTER TABLE notices ADD COLUMN IF NOT EXISTS interpretation JSONB")
+        )
+        connection.execute(
             text("ALTER TABLE price_watches ADD COLUMN IF NOT EXISTS image_urls JSONB")
         )
 
@@ -1291,6 +1314,12 @@ def _stored_urls(value: object) -> tuple[str, ...]:
     if not isinstance(value, list):
         return ()
     return tuple(item for item in value if isinstance(item, str))
+
+
+def _stored_interpretation(value: object) -> dict | None:
+    if isinstance(value, dict):
+        return value
+    return None
 
 
 def _price_to_int(value: Decimal | int | None) -> int | None:
@@ -1373,6 +1402,7 @@ def _notice_upsert():
         posted_at=bindparam("posted_at", type_=Notice.posted_at.type),
         body=bindparam("body", type_=Notice.body.type),
         images=bindparam("images", type_=Notice.images.type),
+        interpretation=bindparam("interpretation", type_=Notice.interpretation.type),
         crawled_at=bindparam("crawled_at", type_=Notice.crawled_at.type),
     )
     return insert_stmt.on_conflict_do_update(
@@ -1381,6 +1411,10 @@ def _notice_upsert():
             "body": insert_stmt.excluded.body,
             "images": insert_stmt.excluded.images,
             "crawled_at": insert_stmt.excluded.crawled_at,
+            "interpretation": func.coalesce(
+                insert_stmt.excluded.interpretation,
+                Notice.interpretation,
+            ),
         },
     )
 

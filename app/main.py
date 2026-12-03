@@ -189,6 +189,7 @@ def notices(request: Request):
                     "preview": _preview(row.body),
                     "images": _http_images(row.images),
                     "crawled_at": format_kst(row.crawled_at),
+                    "interpretation": row.interpretation,
                 }
                 for row in rows
             ],

@@ -7,10 +7,12 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>공지</h1>
     <p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p>
-    {% include "datacenter/nav.html" %}
 </header>
 
 {% if error %}
@@ -24,6 +26,55 @@
         <h2 class="dc-title"><a href="{{ notice.source_url }}">{{ notice.title }}</a></h2>
         <p class="dc-meta-line">{{ notice.source_url }}</p>
         <p class="dc-meta-line">게시 {{ notice.posted_at }} · 수집 {{ notice.crawled_at }}</p>
+        {% if notice.interpretation %}
+        {% if notice.interpretation.summary %}
+        <div class="dc-prose">{{ notice.interpretation.summary }}</div>
+        {% endif %}
+        {% if notice.interpretation.periods %}
+        <div class="dc-table-wrap">
+            <table class="dc-table">
+                <thead>
+                <tr>
+                    <th>기간</th>
+                    <th>시작</th>
+                    <th>종료</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for period in notice.interpretation.periods %}
+                <tr>
+                    <td>{{ period.label }}</td>
+                    <td>{{ period.start }}</td>
+                    <td>{{ period.end }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+        {% if notice.interpretation.items %}
+        <div class="dc-table-wrap">
+            <table class="dc-table">
+                <thead>
+                <tr>
+                    <th>구성</th>
+                    <th>기준</th>
+                    <th>보상</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for item in notice.interpretation.items %}
+                <tr>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.per }}</td>
+                    <td>{{ item.reward }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+        {% endif %}
         <div class="dc-prose">{{ notice.body }}</div>
         {% if notice.images %}
         <div class="dc-images">
@@ -36,5 +87,7 @@
     {% endfor %}
 </main>
 {% endif %}
+</div>
+</div>
 </body>
 </html>

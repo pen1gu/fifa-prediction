@@ -7,10 +7,11 @@
     <link rel="stylesheet" href="/static/board.css">
 </head>
 <body>
-<main>
+<div class="app-shell">
+{% include "partials/nav.html" %}
+<div class="app-main">
     <header>
         <h1>공지</h1>
-        {% include "partials/nav.html" %}
     </header>
     <p class="meta">마지막 수집 {{ last_run_at }} KST · 다음 확인 {{ next_run_at }} KST</p>
     {% if error %}
@@ -32,13 +33,14 @@
         <tr>
             <td><a href="{{ notice.source_url }}">{{ notice.title }}</a></td>
             <td>{{ notice.posted_at }}</td>
-            <td>{{ notice.preview }}{% for url in notice.images %} <img src="{{ url }}" alt="" width="40">{% endfor %}</td>
+            <td>{% if notice.interpretation and notice.interpretation.summary %}{{ notice.interpretation.summary }}<br>{% endif %}{{ notice.preview }}{% for url in notice.images %} <img src="{{ url }}" alt="" width="40">{% endfor %}</td>
             <td>{{ notice.crawled_at }}</td>
         </tr>
         {% endfor %}
         </tbody>
     </table>
     {% endif %}
-</main>
+</div>
+</div>
 </body>
 </html>

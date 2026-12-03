@@ -16,7 +16,9 @@ from app.crawler import (
     parse_season_meta,
     parse_spid_meta,
 )
-from app.snapshots import KST, next_notice_slot, notice_should_fetch
+from app.db import NoticeRow
+from app.gemini_client import GeminiError
+from app.snapshots import KST, interpret_stored_notices, load_notices, next_notice_slot, notice_should_fetch
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -181,3 +183,146 @@ def test_parse_player_price_fixture():
     assert parsed["current_text"] == "2만 9,800"
     assert parsed["points"][0] == {"label": "10.17", "value": 1000}
     assert [point["value"] for point in parsed["points"]] == [1000, 980, 970]
+
+
+def _posted() -> datetime:
+    return datetime(2026, 10, 29, 15, tzinfo=timezone.utc)
+
+
+def _article(title: str, body: str) -> dict:
+    return {
+        "title": title,
+        "body": body,
+        "posted_at": _posted(),
+        "images": ["https://img.example/a.png"],
+    }
+
+
+def _stub_notice_load(monkeypatch, articles: dict[str, dict]) -> dict:
+    saved: dict = {}
+    monkeypatch.setattr("app.snapshots.get_notice_schedule", lambda: None)
+    monkeypatch.setattr("app.snapshots.fetch_notice_list", lambda: "list")
+    monkeypatch.setattr(
+        "app.snapshots.parse_notice_list",
+        lambda html: [{"source_url": url} for url in articles],
+    )
+    monkeypatch.setattr("app.snapshots.fetch_notice_article", lambda url: url)
+    monkeypatch.setattr("app.snapshots.parse_notice_article", lambda url: articles[url])
+
+    def upsert(rows):
+        saved["rows"] = rows
+        return len(rows)
+
+    monkeypatch.setattr("app.snapshots.upsert_notices", upsert)
+    monkeypatch.setattr("app.snapshots.save_notice_schedule", lambda next_run_at, last_run_at: None)
+    return saved
+
+
+def _notice_row(source_url: str, title: str) -> NoticeRow:
+    return NoticeRow(
+        source_url=source_url,
+        title=title,
+        posted_at=_posted(),
+        body=f"{title} 본문",
+        images=(),
+        crawled_at=_posted(),
+    )
+
+
+def test_load_notices_upserts_interpretation(monkeypatch):
+    interpretation = {
+        "summary": "주말 상점",
+        "periods": [{"label": "판매", "start": "2026-10-29", "end": None}],
+        "items": [{"name": "패키지", "per": "1", "reward": "선수"}],
+        "model": "gemini-3.5-flash",
+        "interpreted_at": "2026-11-01T00:00:00+00:00",
+    }
+    url = "https://example.com/notice"
+    saved = _stub_notice_load(monkeypatch, {url: _article("상점", "본문")})
+
+    def interpret(*, title, posted_at, body, images):
+        assert title == "상점"
+        assert body == "본문"
+        assert images == ("https://img.example/a.png",)
+        return interpretation
+
+    monkeypatch.setattr("app.snapshots.interpret_notice", interpret)
+    result = load_notices(now=_posted(), force=True)
+
+    assert result.skipped is False
+    assert result.fetched == 1
+    row = saved["rows"][0]
+    assert row.body == "본문"
+    assert row.images == ("https://img.example/a.png",)
+    assert row.interpretation == interpretation
+
+
+def test_load_notices_saves_body_when_interpretation_fails(monkeypatch):
+    saved = _stub_notice_load(
+        monkeypatch,
+        {
+            "https://example.com/a": _article("하나", "본문하나"),
+            "https://example.com/b": _article("둘", "본문둘"),
+        },
+    )
+
+    def interpret(*, title, posted_at, body, images):
+        if title == "하나":
+            raise GeminiError("해석 실패")
+        return {
+            "summary": "둘요약",
+            "periods": [],
+            "items": [],
+            "model": "m",
+            "interpreted_at": "2026-11-01T00:00:00+00:00",
+        }
+
+    monkeypatch.setattr("app.snapshots.interpret_notice", interpret)
+    result = load_notices(now=_posted(), force=True)
+
+    assert result.fetched == 2
+    assert saved["rows"][0].body == "본문하나"
+    assert saved["rows"][0].interpretation is None
+    assert saved["rows"][1].body == "본문둘"
+    assert saved["rows"][1].interpretation["summary"] == "둘요약"
+
+
+def test_interpret_stored_notices_saves_only_successes(monkeypatch):
+    rows = [
+        _notice_row("https://example.com/a", "하나"),
+        _notice_row("https://example.com/b", "둘"),
+        _notice_row("https://example.com/c", "셋"),
+    ]
+    saved: list[tuple[str, dict]] = []
+
+    def fetch_notice_list():
+        raise AssertionError("목록을 받지 않는다")
+
+    def save_notice_schedule(*args, **kwargs):
+        raise AssertionError("일정을 바꾸지 않는다")
+
+    monkeypatch.setattr("app.snapshots.list_notices", lambda: rows)
+    monkeypatch.setattr("app.snapshots.fetch_notice_list", fetch_notice_list)
+    monkeypatch.setattr("app.snapshots.save_notice_schedule", save_notice_schedule)
+
+    def interpret(*, title, posted_at, body, images):
+        if title == "둘":
+            raise GeminiError("실패")
+        return {
+            "summary": title,
+            "periods": [],
+            "items": [],
+            "model": "m",
+            "interpreted_at": "2026-11-01T00:00:00+00:00",
+        }
+
+    monkeypatch.setattr("app.snapshots.interpret_notice", interpret)
+    monkeypatch.setattr(
+        "app.snapshots.save_notice_interpretation",
+        lambda source_url, interpretation: saved.append((source_url, interpretation)),
+    )
+
+    assert interpret_stored_notices() == 2
+    assert [item[0] for item in saved] == ["https://example.com/a", "https://example.com/c"]
+    assert saved[0][1]["summary"] == "하나"
+    assert saved[1][1]["summary"] == "셋"

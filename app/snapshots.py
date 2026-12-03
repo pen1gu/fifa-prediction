@@ -36,6 +36,8 @@ from app.db import (
     get_notice_schedule,
     get_talk_schedule,
     list_due_price_watches,
+    list_notices,
+    save_notice_interpretation,
     save_notice_schedule,
     save_price_watch_run,
     save_registered_price_watch,
@@ -47,6 +49,7 @@ from app.db import (
     upsert_talk_events,
     upsert_talk_quotes,
 )
+from app.gemini_client import GeminiError, interpret_notice
 from app.price_signal import PriceSignalError
 
 KST = ZoneInfo("Asia/Seoul")
@@ -178,20 +181,30 @@ def load_notices(now: datetime | None = None, force: bool = False) -> NoticeLoad
             raise CrawlError("공지 본문을 읽지 못했습니다.")
         if not isinstance(images, list) or any(not isinstance(url, str) for url in images):
             raise CrawlError("공지 사진을 읽지 못했습니다.")
+        image_urls = tuple(images)
         notices.append(
             NoticeRow(
                 source_url=link["source_url"],
                 title=title,
                 posted_at=posted_at,
                 body=body,
-                images=tuple(images),
+                images=image_urls,
                 crawled_at=crawled_at,
+                interpretation=_notice_interpretation(title, posted_at, body, image_urls),
             )
         )
     upsert_notices(notices)
     upcoming = next_notice_slot(crawled_at)
     save_notice_schedule(upcoming, crawled_at)
     return NoticeLoadResult(skipped=False, fetched=len(notices), next_run_at=upcoming)
+
+
+def interpret_stored_notices() -> int:
+    saved = 0
+    for row in list_notices():
+        if _save_stored_interpretation(row):
+            saved += 1
+    return saved
 
 
 def load_talk(now: datetime | None = None, force: bool = False) -> TalkLoadResult:
@@ -281,6 +294,34 @@ def run_due_price_watches(now: datetime | None = None) -> PriceWatchRunResult:
         except Exception as exc:
             failed.append(f"spid={watch.spid} strong={watch.strong} {public_error(exc)}")
     return PriceWatchRunResult(due=len(due), saved=saved, failed=tuple(failed))
+
+
+def _notice_interpretation(
+    title: str,
+    posted_at: datetime,
+    body: str,
+    images: tuple[str, ...],
+) -> dict | None:
+    try:
+        return interpret_notice(title=title, posted_at=posted_at, body=body, images=images)
+    except GeminiError:
+        # 해석에 실패해도 본문은 저장하고 해석만 비운다.
+        return None
+
+
+def _save_stored_interpretation(row: NoticeRow) -> bool:
+    try:
+        interpretation = interpret_notice(
+            title=row.title,
+            posted_at=row.posted_at,
+            body=row.body,
+            images=row.images,
+        )
+    except GeminiError:
+        # 한 건이 실패해도 나머지 공지 해석은 계속한다.
+        return False
+    save_notice_interpretation(row.source_url, interpretation)
+    return True
 
 
 def _talk_rows(events: list[TalkEvent], crawled_at: datetime) -> tuple[list[TalkEventRow], list[TalkQuoteRow]]:
