@@ -427,6 +427,9 @@ class PriceWatchRow:
     last_current_text: str | None
     image_urls: tuple[str, ...]
     points: tuple[PricePointRow, ...]
+    photo_url: str | None = None
+    season: str | None = None
+    card_meta: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -1035,18 +1038,46 @@ def list_price_watches() -> list[PriceWatchRow]:
         watches = session.scalars(
             select(PriceWatch).order_by(PriceWatch.registered_at.desc(), PriceWatch.spid.asc())
         ).all()
-        if not watches:
-            return []
-        names = {
-            int(spid): name
-            for spid, name in session.execute(
-                select(Card.spid, Card.name).where(Card.spid.in_([watch.spid for watch in watches]))
-            ).all()
-        }
-        keys = [(watch.spid, watch.strong) for watch in watches]
-        point_rows = session.scalars(
-            select(PricePoint).where(tuple_(PricePoint.spid, PricePoint.strong).in_(keys))
+        return _load_price_watch_rows(session, watches)
+
+
+def get_price_watch(spid: int, strong: int) -> PriceWatchRow | None:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    with Session(engine) as session:
+        watch = session.scalars(
+            select(PriceWatch).where(PriceWatch.spid == spid, PriceWatch.strong == strong)
+        ).first()
+        if watch is None:
+            return None
+        return _load_price_watch_rows(session, [watch])[0]
+
+
+def _load_price_watch_rows(session: Session, watches: list[PriceWatch]) -> list[PriceWatchRow]:
+    if not watches:
+        return []
+    names = {
+        int(spid): name
+        for spid, name in session.execute(
+            select(Card.spid, Card.name).where(Card.spid.in_([watch.spid for watch in watches]))
         ).all()
+    }
+    keys = [(watch.spid, watch.strong) for watch in watches]
+    point_rows = session.scalars(
+        select(PricePoint).where(tuple_(PricePoint.spid, PricePoint.strong).in_(keys))
+    ).all()
+    players = {
+        (int(spid), int(strong)): (photo_url, season, card_meta)
+        for spid, strong, photo_url, season, card_meta in session.execute(
+            select(
+                Player.spid,
+                Player.strong,
+                Player.photo_url,
+                Player.season,
+                Player.card_meta,
+            ).where(tuple_(Player.spid, Player.strong).in_(keys))
+        ).all()
+    }
     grouped: dict[tuple[int, int], list[PricePointRow]] = {}
     for point in point_rows:
         grouped.setdefault((int(point.spid), int(point.strong)), []).append(
@@ -1061,6 +1092,10 @@ def list_price_watches() -> list[PriceWatchRow]:
                 reverse=True,
             )
         )
+        photo_url, season, card_meta = players.get(
+            (int(watch.spid), int(watch.strong)),
+            (None, None, None),
+        )
         listed.append(
             PriceWatchRow(
                 spid=int(watch.spid),
@@ -1072,9 +1107,12 @@ def list_price_watches() -> list[PriceWatchRow]:
                 last_current_text=watch.last_current_text,
                 image_urls=_stored_urls(watch.image_urls),
                 points=points,
+                photo_url=photo_url if isinstance(photo_url, str) and photo_url else None,
+                season=season if isinstance(season, str) and season else None,
+                card_meta=dict(card_meta) if isinstance(card_meta, dict) else None,
             )
         )
-        return listed
+    return listed
 
 
 def list_price_judgments() -> list[PriceJudgmentRow]:

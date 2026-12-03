@@ -13,12 +13,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
 from app.datacenter.present import (
     card_only_detail_view,
+    chart_price_points,
     choose_collected_player,
     list_card_search_views,
     list_collected_views,
     player_detail_view,
     player_view,
+    price_point_anchor,
     row_with_chosen_detail,
+    season_badge_url,
 )
 from app.db import (
     AlertInboxRow,
@@ -32,6 +35,7 @@ from app.db import (
     get_card,
     get_daily_snapshot,
     get_notice_schedule,
+    get_price_watch,
     get_talk_schedule,
     insert_forecast,
     latest_daily_snapshot,
@@ -605,7 +609,6 @@ def datacenter_daily(
 def datacenter_watches(request: Request):
     try:
         rows = list_price_watches()
-        judgments = list_price_judgments() if rows else []
     except SQLAlchemyError as exc:
         return _page(
             request,
@@ -618,18 +621,34 @@ def datacenter_watches(request: Request):
             "datacenter/watches.html",
             _view("watches", watches=[], message=_WATCH_EMPTY, error=None),
         )
-    grouped: dict[tuple[int, int], list[dict]] = {}
-    for item in (_judgment_view(row) for row in judgments):
-        grouped.setdefault((item["spid"], item["strong"]), []).append(item)
-    watches = []
-    for row in rows:
-        view = _watch_view(row)
-        view["judgments"] = grouped.get((row.spid, row.strong), [])
-        watches.append(view)
     return _page(
         request,
         "datacenter/watches.html",
-        _view("watches", watches=watches, message=None, error=None),
+        _view(
+            "watches",
+            watches=[_watch_view(row) for row in rows],
+            message=None,
+            error=None,
+        ),
+    )
+
+
+@router.get("/datacenter/watches/{spid}", response_class=HTMLResponse)
+def datacenter_watch(
+    request: Request,
+    spid: int,
+    strong: int = Query(default=1, ge=VIEW_MIN_STRONG, le=MAX_STRONG),
+):
+    try:
+        row = get_price_watch(spid, strong)
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="PostgreSQL에 연결하지 못했습니다.") from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="등록된 시세를 찾을 수 없습니다.")
+    return _page(
+        request,
+        "datacenter/watch.html",
+        _view("watches", watch=_watch_detail_view(row)),
     )
 
 
@@ -812,21 +831,25 @@ def _watch_view(row: PriceWatchRow) -> dict:
         "name": row.name,
         "spid": row.spid,
         "strong": row.strong,
-        "href": f"/datacenter/players/{row.spid}?strong={row.strong}",
-        "images": _http_images(row.image_urls),
-        "registered_at": format_kst(row.registered_at),
-        "next_run_at": format_kst(row.next_run_at),
-        "last_run_at": format_kst(row.last_run_at),
+        "href": f"/datacenter/watches/{row.spid}?strong={row.strong}",
+        "photo_url": _http_image(row.photo_url),
+        "season": row.season or "",
+        "season_badge": season_badge_url(row.card_meta, row.season),
         "last_current_text": row.last_current_text or "-",
-        "points": [
-            {
-                "label": point.label,
-                "value": f"{point.value:,}",
-                "crawled_at": format_kst(point.crawled_at),
-            }
-            for point in row.points
-        ],
     }
+
+
+def _watch_detail_view(row: PriceWatchRow) -> dict:
+    view = _watch_view(row)
+    view["price_points"] = chart_price_points(row.points, _watch_anchor_date(row))
+    return view
+
+
+def _watch_anchor_date(row: PriceWatchRow) -> date:
+    moment = price_point_anchor(row.points, row.last_run_at, row.registered_at)
+    if moment.tzinfo is None:
+        return moment.date()
+    return moment.astimezone(KST).date()
 
 
 def _judgment_view(row: PriceJudgmentRow) -> dict:

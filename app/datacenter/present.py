@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
+import re
+from datetime import date, datetime
+from typing import Any, Sequence
 
 
 _POSITION_GRID = (
@@ -42,6 +44,7 @@ _CHART_PAD_LEFT = 96
 _CHART_PAD_RIGHT = 16
 _CHART_PAD_TOP = 20
 _CHART_PAD_BOTTOM = 32
+_MONTH_DAY = re.compile(r"^(\d+)\.(\d+)$")
 
 
 def format_bp(value: int | None) -> str:
@@ -62,6 +65,35 @@ def season_badge_url(meta: dict | None, season_code: str | None) -> str | None:
             f"{season_code}.png"
         )
     return None
+
+
+def sort_price_points_by_month_day(points: Sequence[Any], anchor: date) -> list[Any]:
+    ordered = sorted(
+        enumerate(points),
+        key=lambda item: _month_day_sort_key(item[0], item[1], anchor),
+    )
+    return [point for _, point in ordered]
+
+
+def chart_price_points(points: Sequence[Any], anchor: date) -> list[dict[str, Any]]:
+    return [
+        {"label": _point_label(point), "value": int(_point_value(point))}
+        for point in sort_price_points_by_month_day(points, anchor)
+    ]
+
+
+def price_point_anchor(
+    points: Sequence[Any],
+    last_run_at: datetime | None,
+    registered_at: datetime,
+) -> datetime:
+    moments = [_point_crawled_at(point) for point in points]
+    first = moments[0] if moments else None
+    if isinstance(first, datetime) and all(moment == first for moment in moments):
+        return first
+    if last_run_at is not None:
+        return last_run_at
+    return registered_at
 
 
 def player_view(row: dict[str, Any], *, active_strong: int) -> dict[str, Any]:
@@ -313,6 +345,55 @@ def price_chart(price: dict[str, Any] | None) -> dict[str, Any] | None:
         "last_x": f"{x_at(last_index):.1f}",
         "view_box": f"0 0 {_CHART_WIDTH} {_CHART_HEIGHT}",
     }
+
+
+def _point_label(point: Any) -> str:
+    if isinstance(point, dict):
+        label = point.get("label")
+    else:
+        label = getattr(point, "label", "")
+    return str(label or "")
+
+
+def _point_value(point: Any) -> Any:
+    if isinstance(point, dict):
+        return point["value"]
+    return point.value
+
+
+def _point_crawled_at(point: Any) -> datetime | None:
+    if isinstance(point, dict):
+        moment = point.get("crawled_at")
+    else:
+        moment = getattr(point, "crawled_at", None)
+    if isinstance(moment, datetime):
+        return moment
+    return None
+
+
+def _month_day_sort_key(index: int, point: Any, anchor: date) -> tuple:
+    resolved = _resolve_month_day(_point_label(point), anchor)
+    if resolved is None:
+        return (1, index)
+    return (0, resolved.toordinal(), index)
+
+
+def _resolve_month_day(label: str, anchor: date) -> date | None:
+    matched = _MONTH_DAY.fullmatch(label.strip())
+    if matched is None:
+        return None
+    month = int(matched.group(1))
+    day = int(matched.group(2))
+    try:
+        candidate = date(anchor.year, month, day)
+    except ValueError:
+        return None
+    if candidate > anchor:
+        try:
+            return date(anchor.year - 1, month, day)
+        except ValueError:
+            return None
+    return candidate
 
 
 def _as_list(value: Any) -> list:

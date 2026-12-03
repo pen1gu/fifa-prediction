@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1200">
+    <title>{{ watch.name }} | 시세 알림</title>
+    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+</head>
+<body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
+<header class="dc-header">
+    <p><a href="/datacenter/watches">뒤로가기</a></p>
+    <h1>
+        {% if watch.season_badge %}
+        <img class="dc-season-badge" src="{{ watch.season_badge }}" alt="{{ watch.season }}">
+        {% elif watch.season %}
+        <span class="dc-season-text">{{ watch.season }}</span>
+        {% endif %}
+        {{ watch.name }}
+    </h1>
+</header>
+
+<main class="dc-detail">
+    <section class="dc-hero">
+        <div class="dc-hero-photo">
+            <img src="{{ watch.photo_url or 'https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png' }}" alt=""
+                 onerror="this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'">
+        </div>
+        <div>
+            <p class="dc-watch-strong">{{ watch.strong }}강</p>
+            <p class="dc-price-current">{{ watch.last_current_text }}</p>
+        </div>
+    </section>
+
+    <section class="dc-panel dc-price" aria-label="시세">
+        {% if watch.price_points %}
+        <p class="dc-price-range">최저 <strong id="priceMin">-</strong> · 최고 <strong id="priceMax">-</strong></p>
+        <canvas id="priceChart" class="dc-price-canvas" width="720" height="228"></canvas>
+        <div class="dc-ranges" id="priceRanges">
+            <button type="button" data-days="7">1주</button>
+            <button type="button" data-days="30">1개월</button>
+            <button type="button" data-days="90">3개월</button>
+            <button type="button" data-days="180">6개월</button>
+            <button type="button" class="is-active" data-days="365">1년</button>
+        </div>
+        <script type="application/json" id="priceJson">{{ watch.price_points | tojson }}</script>
+        <script src="/static/datacenter/price-chart.js"></script>
+        {% else %}
+        <p class="dc-price-empty">시세 포인트가 없습니다.</p>
+        {% endif %}
+    </section>
+</main>
+</div>
+</div>
+</body>
+</html>

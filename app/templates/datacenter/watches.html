@@ -7,9 +7,11 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>시세 알림</h1>
-    {% include "datacenter/nav.html" %}
 </header>
 
 {% if error %}
@@ -17,82 +19,41 @@
 {% elif message %}
 <div class="dc-empty">{{ message }}</div>
 {% else %}
-<main class="dc-detail">
+<div class="dc-list-head dc-watch-head">
+    <span>선수</span>
+    <span>강화</span>
+    <span>현재가</span>
+</div>
+<div class="player_list dc-watch-list">
     {% for watch in watches %}
-    <article class="dc-panel">
-        <h2 class="dc-title"><a href="{{ watch.href }}">{{ watch.name }}</a></h2>
-        {% if watch.images %}
-        <div class="dc-images">
-            {% for url in watch.images %}
-            <img src="{{ url }}" alt="">
-            {% endfor %}
+    <a class="dc-player dc-watch-row" href="{{ watch.href }}">
+        <div class="tr">
+            <div class="td default">
+                <div class="player_info">
+                    <div class="thumb">
+                        <img src="{{ watch.photo_url or 'https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png' }}" alt="" loading="lazy"
+                             onerror="this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'">
+                    </div>
+                    <div>
+                        <div class="info_top">
+                            {% if watch.season_badge %}
+                            <div class="season"><img src="{{ watch.season_badge }}" alt="{{ watch.season }}"></div>
+                            {% elif watch.season %}
+                            <div class="season"><span>{{ watch.season }}</span></div>
+                            {% endif %}
+                            <span class="name">{{ watch.name }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="td">{{ watch.strong }}강</div>
+            <div class="td td_ar_bp"><span class="bp-active">{{ watch.last_current_text }}</span></div>
         </div>
-        {% endif %}
-        <dl class="dc-facts">
-            <div><dt>spid</dt><dd>{{ watch.spid }}</dd></div>
-            <div><dt>강화</dt><dd>{{ watch.strong }}</dd></div>
-            <div><dt>등록</dt><dd>{{ watch.registered_at }}</dd></div>
-            <div><dt>다음 실행</dt><dd>{{ watch.next_run_at }}</dd></div>
-            <div><dt>마지막 실행</dt><dd>{{ watch.last_run_at }}</dd></div>
-            <div><dt>현재가</dt><dd>{{ watch.last_current_text }}</dd></div>
-        </dl>
-        <h3>시세 포인트</h3>
-        {% if watch.points %}
-        <table class="dc-table">
-            <thead>
-            <tr>
-                <th>라벨</th>
-                <th>값</th>
-                <th>수집 시각</th>
-            </tr>
-            </thead>
-            <tbody>
-            {% for point in watch.points %}
-            <tr>
-                <td>{{ point.label }}</td>
-                <td>{{ point.value }}</td>
-                <td>{{ point.crawled_at }}</td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        {% else %}
-        <p class="dc-price-empty">시세 포인트가 없습니다.</p>
-        {% endif %}
-        <h3>시세 판정</h3>
-        {% if watch.judgments %}
-        <table class="dc-table">
-            <thead>
-            <tr>
-                <th>시점</th>
-                <th>판정</th>
-                <th>이전 시점</th>
-                <th>현재</th>
-                <th>이전</th>
-                <th>변동</th>
-                <th>판정 시각</th>
-            </tr>
-            </thead>
-            <tbody>
-            {% for item in watch.judgments %}
-            <tr>
-                <td>{{ item.label }}</td>
-                <td>{{ item.verdict }}</td>
-                <td>{{ item.previous_label }}</td>
-                <td>{{ item.current_value }}</td>
-                <td>{{ item.previous_value }}</td>
-                <td>{{ item.pct }}</td>
-                <td>{{ item.judged_at }}</td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        {% else %}
-        <p class="dc-price-empty">판정이 없습니다.</p>
-        {% endif %}
-    </article>
+    </a>
     {% endfor %}
-</main>
+</div>
 {% endif %}
+</div>
+</div>
 </body>
 </html>
