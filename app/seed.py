@@ -50,18 +50,35 @@ def load_seed(directory: Path) -> dict[str, int]:
         listed = ", ".join(str(path) for path in missing)
         raise SeedError(f"시드 파일이 없습니다: {listed}")
     tables = list(Base.metadata.sorted_tables)
-    payloads = {table.name: _read_json_rows(directory / f"{table.name}.json", table.name) for table in tables}
     engine = _seed_engine()
     try:
         Base.metadata.create_all(engine)
         counts: dict[str, int] = {}
         with Session(engine) as session:
             for table in tables:
-                rows = [_deserialize_row(table, item) for item in payloads[table.name]]
-                _upsert_chunks(session, table, rows)
-                session.commit()
+                file_path = directory / f"{table.name}.json"
+                file_size_mb = file_path.stat().st_size / 1024 / 1024
+                
+                # 큰 파일(>10MB)은 청크로 처리하여 메모리 절약
+                if file_size_mb > 10:
+                    total_count = 0
+                    for chunk in _read_json_rows_chunked(file_path, table.name, chunk_size=1000):
+                        rows = [_deserialize_row(table, item) for item in chunk]
+                        _upsert_chunks(session, table, rows)
+                        session.commit()
+                        total_count += len(chunk)
+                        del rows
+                    counts[table.name] = total_count
+                else:
+                    json_rows = _read_json_rows(file_path, table.name)
+                    rows = [_deserialize_row(table, item) for item in json_rows]
+                    _upsert_chunks(session, table, rows)
+                    session.commit()
+                    counts[table.name] = len(json_rows)
+                    del json_rows
+                    del rows
+                
                 _sync_identity_sequences(session, table, engine)
-                counts[table.name] = len(rows)
         return counts
     finally:
         engine.dispose()
@@ -136,6 +153,19 @@ def _read_json_rows(path: Path, table_name: str) -> list:
     if not isinstance(payload, list):
         raise SeedError(f"{table_name} 시드는 행 배열이어야 합니다.")
     return payload
+
+
+def _read_json_rows_chunked(path: Path, table_name: str, chunk_size: int = 1000):
+    """JSON 파일을 청크 단위로 읽어서 generator로 반환 (메모리 절약)"""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SeedError(f"{table_name} 시드 JSON을 읽지 못했습니다.") from exc
+    if not isinstance(payload, list):
+        raise SeedError(f"{table_name} 시드는 행 배열이어야 합니다.")
+    
+    for i in range(0, len(payload), chunk_size):
+        yield payload[i:i + chunk_size]
 
 
 def _write_json(path: Path, payload: list) -> None:
