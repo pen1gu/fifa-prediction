@@ -29,7 +29,7 @@
                             {% elif p.season %}
                             <div class="season"><span>{{ p.season }}</span></div>
                             {% endif %}
-                            <div class="name">{{ p.name }}</div>
+                            <a class="name" href="{{ detail_prefix }}/{{ p.spid }}?strong={{ strong }}">{{ p.name }}</a>
                         </div>
                         <div class="info_middle">
                             {% for pos in p.positions %}
@@ -41,10 +41,6 @@
                             {% if p.foot %}
                             <div class="foot">{{ p.foot }}</div>
                             {% endif %}
-                        </div>
-                        <a class="btn_detail_link" href="{{ detail_prefix }}/{{ p.spid }}?strong={{ strong }}">상세</a>
-                        <div class="dc-meta-muted" style="font-size:11px;color:#8fa3bc;margin-top:4px;">
-                            spid {{ p.spid }} · {% if p.strong is not none %}{{ p.strong }}강{% else %}-{% endif %} · {{ p.crawled_at or '-' }}
                         </div>
                         {% if p.grade_note %}
                         <div class="dc-meta-muted" style="font-size:11px;color:#8fa3bc;margin-top:4px;">{{ p.grade_note }}</div>
@@ -58,12 +54,12 @@
             <div class="td td_ar">-</div>
             <div class="td td_ar">-</div>
             <div class="td td_ar_bp">
-                {% if p.bp_by_strong %}
-                {% for grade, bp in p.bp_by_strong|dictsort %}
-                <span class="{% if grade == p.strong %}bp-active{% endif %}">{{ grade }}강 {{ "{:,}".format(bp) }}</span><br>
-                {% endfor %}
+                {% if p.bp_by_strong and strong in p.bp_by_strong and p.bp_by_strong[strong] is not none %}
+                <span class="bp-active">{{ strong }}강 {{ "{:,}".format(p.bp_by_strong[strong]) }}</span>
+                {% elif p.strong == strong %}
+                <span class="bp-active">{{ strong }}강 {{ p.price_text }}</span>
                 {% else %}
-                <span class="bp-active">{{ p.price_text }}</span>
+                <span class="bp-active">-</span>
                 {% endif %}
             </div>
             <div class="td td_ar_score">{{ p.rating or '-' }}</div>
