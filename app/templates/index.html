@@ -4,58 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FC 온라인 시세</title>
+    <link rel="stylesheet" href="/static/board.css">
     <style>
-        body {
-            font-family: "Segoe UI", sans-serif;
-            margin: 0;
-            background: #f3f6fb;
-            color: #10233f;
-        }
-        main {
-            max-width: 960px;
-            margin: 0 auto;
-            padding: 32px 20px 48px;
-        }
-        h1 { margin: 0 0 8px; color: #ffffff; }
-        header {
-            background: #10233f;
-            margin: -32px -20px 24px;
-            padding: 20px 20px 16px;
-        }
-        .note { margin: 0; }
-        .note a { color: #ffffff; }
-        form {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 20px;
-        }
-        input, button {
-            font: inherit;
-            padding: 8px 12px;
-            border-radius: 8px;
-            border: 1px solid #cbd5e0;
-        }
-        button {
-            background: #10233f;
-            color: white;
-            border: 0;
-            cursor: pointer;
-        }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            background: white;
-        }
-        th, td {
-            text-align: left;
-            padding: 10px 12px;
-            border-bottom: 1px solid #d5deea;
-        }
-        th {
-            background: #10233f;
-            color: #c5d2e4;
-            font-weight: 700;
-        }
+        th, td { vertical-align: middle; }
+        table { margin-bottom: 0; }
         td.price, th.price { text-align: right; }
         th.photo, td.photo { width: 52px; text-align: center; }
         td.photo img {
@@ -67,20 +19,14 @@
         }
         th a { color: inherit; text-decoration: none; }
         th a:hover { text-decoration: underline; }
-        .empty, .error {
-            background: white;
-            padding: 16px;
-            border-radius: 8px;
-        }
-        .error { color: #9b2c2c; }
-        code { font-size: 0.95em; }
     </style>
 </head>
 <body>
-<main>
+<div class="app-shell">
+{% include "partials/nav.html" %}
+<div class="app-main">
     <header>
         <h1>FC 온라인 선수 시세</h1>
-        <p class="note"><a href="/datacenter/players">데이터센터</a> · <a href="/meta/cards">카드</a> · <a href="/notices">공지</a> · <a href="/daily/dailysquad">데일리</a> · <a href="/watches">시세 알림</a></p>
     </header>
     <form method="get" action="/prices">
         <input type="text" name="name" value="{{ name }}" placeholder="선수명">
@@ -116,8 +62,16 @@
                 {% endif %}
             </td>
             <td>{{ player.name }}</td>
-            <td>{{ player.season }}</td>
-            <td>{{ player.strong }}</td>
+            <td>
+                {% if player.season_badge %}
+                <img class="season-logo" src="{{ player.season_badge }}" alt="{{ player.season }}">
+                {% elif player.season %}
+                <img class="season-logo" src="https://ssl.nexon.com/s2/game/fc/online/obt/externalAssets/new/season/{{ player.season }}.png" alt="{{ player.season }}">
+                {% else %}
+                {{ player.season }}
+                {% endif %}
+            </td>
+            <td><span class="en-level en-level-{{ player.strong }}" title="{{ player.strong }}강">{{ player.strong }}</span></td>
             <td class="price">{{ player.price_text }}</td>
             <td>{{ player.crawled_at }}</td>
         </tr>
@@ -125,6 +79,7 @@
         </tbody>
     </table>
     {% endif %}
-</main>
+</div>
+</div>
 </body>
 </html>

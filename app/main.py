@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
+from app.datacenter.present import season_badge_url
 from app.datacenter.routes import router as datacenter_router
 from app.db import (
     get_notice_schedule,
@@ -470,6 +471,7 @@ def _load(name: str, strong: int, sort: str, order: str):
             "spid": row.spid,
             "name": row.name,
             "season": row.season or "",
+            "season_badge": season_badge_url(row.card_meta, row.season),
             "strong": row.strong,
             "price": row.price,
             "photo_url": row.photo_url,

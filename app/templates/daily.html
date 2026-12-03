@@ -7,10 +7,11 @@
     <link rel="stylesheet" href="/static/board.css">
 </head>
 <body>
-<main>
+<div class="app-shell">
+{% include "partials/nav.html" %}
+<div class="app-main">
     <header>
         <h1>{{ title }}</h1>
-        {% include "partials/nav.html" %}
     </header>
     <p class="tabs">
         {% for item in kinds %}
@@ -47,6 +48,7 @@
     </table>
     {% endfor %}
     {% endif %}
-</main>
+</div>
+</div>
 </body>
 </html>

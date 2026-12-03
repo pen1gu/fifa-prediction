@@ -1,23 +1,103 @@
+@font-face {
+    font-family: "Pretendard";
+    src: url("https://cdn.jsdelivr.net/gh/Project-Noonnu/2611030106@font-variable-694/variable-694/PretendardVariable.woff2") format("woff2");
+    font-weight: 45 930;
+    font-display: swap;
+}
+
 body {
-    font-family: "Segoe UI", sans-serif;
+    font-family: "Pretendard", "Segoe UI", sans-serif;
     margin: 0;
-    background: #f3f6fb;
+    padding: 16px;
+    background: #e8eaf6;
+    color: #10233f;
+    min-width: 1200px;
+}
+
+.app-shell {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    min-height: calc(100vh - 32px);
+}
+
+.app-sidebar {
+    box-sizing: border-box;
+    position: sticky;
+    top: 16px;
+    width: 232px;
+    height: calc(100vh - 32px);
+    flex: 0 0 232px;
+    overflow: auto;
+    background: #ffffff;
+    border-radius: 20px;
+    padding: 20px 12px;
+}
+
+.app-wordmark {
+    margin: 6px 12px 18px;
+    color: #10233f;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+}
+
+.dc-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    font-size: 14px;
+}
+
+.nav-icon {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+}
+
+.dc-nav a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    color: #7d8798;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.dc-nav a:hover,
+.dc-nav a.is-current {
+    background: #eeeaff;
+    color: #6d5efc;
+    text-decoration: none;
+}
+
+.dc-nav a.is-current {
+    font-weight: 700;
+}
+
+.app-main {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    min-width: 0;
+    background: #ffffff;
+    border-radius: 24px;
+    padding: 24px 28px 40px;
+}
+
+header {
+    background: transparent;
+    margin: 0 0 20px;
+    padding: 0;
     color: #10233f;
 }
-main {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 32px 20px 48px;
-}
-header {
-    background: #10233f;
-    margin: -32px -20px 24px;
-    padding: 20px 20px 16px;
-}
-h1 { margin: 0 0 8px; color: #ffffff; }
+
+h1 { margin: 0 0 8px; color: #10233f; }
 h2 { margin: 28px 0 8px; font-size: 1.05rem; }
-.note { margin: 0; }
-.note a { color: #ffffff; }
+.note { margin: 0; color: #5c6e88; }
+.note a { color: #6d5efc; }
 form {
     display: flex;
     gap: 8px;
@@ -26,18 +106,24 @@ form {
 input, button {
     font: inherit;
     padding: 8px 12px;
-    border-radius: 8px;
+    border-radius: 12px;
     border: 1px solid #cbd5e0;
 }
 button {
-    background: #10233f;
+    background: #6d5efc;
     color: white;
     border: 0;
     cursor: pointer;
 }
+button:hover {
+    background: #5a4ae0;
+}
 table {
     width: 100%;
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: 16px;
+    overflow: hidden;
     background: white;
     margin-bottom: 12px;
 }
@@ -48,14 +134,26 @@ th, td {
     vertical-align: top;
 }
 th {
-    background: #10233f;
-    color: #c5d2e4;
+    background: #6d5efc;
+    color: #ffffff;
     font-weight: 700;
+}
+th:first-child {
+    border-top-left-radius: 16px;
+}
+th:last-child {
+    border-top-right-radius: 16px;
+}
+tr:last-child td:first-child {
+    border-bottom-left-radius: 16px;
+}
+tr:last-child td:last-child {
+    border-bottom-right-radius: 16px;
 }
 .empty, .error, .meta {
     background: white;
     padding: 16px;
-    border-radius: 8px;
+    border-radius: 16px;
 }
 .error { color: #9b2c2c; }
 .meta { margin-bottom: 16px; }
@@ -63,3 +161,61 @@ th {
 .tabs a { color: #10233f; }
 code { font-size: 0.95em; }
 .points { margin: 0; padding-left: 18px; }
+
+.en-level {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 6px;
+    font-weight: 800;
+    font-size: 13px;
+    line-height: 1;
+    box-sizing: border-box;
+}
+
+.en-level.en-level-1 {
+    color: #c5c8c9;
+    background: linear-gradient(140deg, #51545a 0%, #42464d 100%);
+    border: 1.5px solid #393a3c;
+}
+
+.en-level.en-level-2,
+.en-level.en-level-3,
+.en-level.en-level-4 {
+    color: #7e3f27;
+    background: linear-gradient(140deg, #de946b 0%, #ad5f42 100%);
+    border: 1.5px solid #864229;
+}
+
+.en-level.en-level-5,
+.en-level.en-level-6,
+.en-level.en-level-7 {
+    color: #4e545e;
+    background: linear-gradient(140deg, #d8d9dc 0%, #b8bdca 100%);
+    border: 1.5px solid #a5a8ae;
+}
+
+.en-level.en-level-8,
+.en-level.en-level-9,
+.en-level.en-level-10 {
+    color: #695100;
+    background: linear-gradient(140deg, #f9dd62 0%, #dca908 100%);
+    border: 1.5px solid #cda000;
+}
+
+.en-level.en-level-11,
+.en-level.en-level-12,
+.en-level.en-level-13 {
+    color: #2d2b43;
+    background: url(https://ssl.nexon.com/s2/game/fc/online/obt/datacenter/bg_plt.png) no-repeat 0 0/100% 100%;
+    border: 1.5px solid #5274c0;
+}
+
+img.season-logo {
+    height: 22px;
+    width: auto;
+    vertical-align: middle;
+}

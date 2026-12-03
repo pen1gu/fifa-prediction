@@ -7,9 +7,11 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>시세 판정</h1>
-    {% include "datacenter/nav.html" %}
 </header>
 
 {% if error %}
@@ -54,5 +56,7 @@
     </div>
 </main>
 {% endif %}
+</div>
+</div>
 </body>
 </html>

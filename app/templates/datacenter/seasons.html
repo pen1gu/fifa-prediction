@@ -7,9 +7,11 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>시즌</h1>
-    {% include "datacenter/nav.html" %}
 </header>
 
 {% if error %}
@@ -42,5 +44,7 @@
     </table>
 </main>
 {% endif %}
+</div>
+</div>
 </body>
 </html>

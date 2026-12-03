@@ -7,10 +7,11 @@
     <link rel="stylesheet" href="/static/board.css">
 </head>
 <body>
-<main>
+<div class="app-shell">
+{% include "partials/nav.html" %}
+<div class="app-main">
     <header>
         <h1>시세 알림</h1>
-        {% include "partials/nav.html" %}
     </header>
     {% if error %}
     <p class="error">{{ error }}</p>
@@ -48,6 +49,7 @@
         </tbody>
     </table>
     {% endif %}
-</main>
+</div>
+</div>
 </body>
 </html>

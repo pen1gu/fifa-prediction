@@ -7,10 +7,12 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>유튜버 시세 분석</h1>
     <p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p>
-    {% include "datacenter/nav.html" %}
 </header>
 
 {% if error %}
@@ -61,5 +63,7 @@
 </main>
 {% endif %}
 <p class="dc-summary">발언은 피온랩이 자동 자막에서 정리한 각 채널의 의견입니다.</p>
+</div>
+</div>
 </body>
 </html>

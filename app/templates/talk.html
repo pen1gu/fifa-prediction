@@ -7,10 +7,11 @@
     <link rel="stylesheet" href="/static/board.css">
 </head>
 <body>
-<main>
+<div class="app-shell">
+{% include "partials/nav.html" %}
+<div class="app-main">
     <header>
         <h1>변수</h1>
-        {% include "partials/nav.html" %}
     </header>
     <p class="meta">마지막 수집 {{ last_run_at }} KST · 다음 확인 {{ next_run_at }} KST</p>
     {% if error %}
@@ -55,6 +56,7 @@
     {% endfor %}
     {% endif %}
     <p>발언은 피온랩이 자동 자막에서 정리한 각 채널의 의견입니다.</p>
-</main>
+</div>
+</div>
 </body>
 </html>

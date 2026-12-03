@@ -7,10 +7,11 @@
     <link rel="stylesheet" href="/static/board.css">
 </head>
 <body>
-<main>
+<div class="app-shell">
+{% include "partials/nav.html" %}
+<div class="app-main">
     <header>
         <h1>카드 메타</h1>
-        {% include "partials/nav.html" %}
     </header>
     <form method="get" action="/meta/cards">
         <input type="text" name="name" value="{{ name }}" placeholder="선수명">
@@ -40,6 +41,7 @@
         </tbody>
     </table>
     {% endif %}
-</main>
+</div>
+</div>
 </body>
 </html>

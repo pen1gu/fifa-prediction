@@ -1,10 +1,31 @@
-<p class="note">
-    <a href="/prices">시세</a>
-    · <a href="/datacenter/players">데이터센터</a>
-    · <a href="/meta/cards">카드</a>
-    · <a href="/notices">공지</a>
-    · <a href="/talk">변수</a>
-    · <a href="/daily/dailysquad">데일리</a>
-    · <a href="/watches">시세 알림</a>
-    · <a href="/alerts">받은 알림</a>
-</p>
+{% set nav = namespace(path='') %}
+{% if request is defined and request.path is defined %}
+{% set nav.path = request.path %}
+{% elif request is defined and request.url is defined and request.url.path is defined %}
+{% set nav.path = request.url.path %}
+{% elif name_sort_href is defined %}
+{% set nav.path = '/prices' %}
+{% elif cards is defined %}
+{% set nav.path = '/meta/cards' %}
+{% elif kinds is defined %}
+{% set nav.path = '/daily' %}
+{% elif events is defined %}
+{% set nav.path = '/talk' %}
+{% elif notices is defined %}
+{% set nav.path = '/notices' %}
+{% elif watches is defined %}
+{% set nav.path = '/watches' %}
+{% elif alerts is defined %}
+{% set nav.path = '/alerts' %}
+{% endif %}
+<nav class="app-sidebar dc-nav" aria-label="메뉴">
+    <p class="app-wordmark">FC온라인</p>
+    <a href="/prices"{% if nav.path == '/prices' or nav.path == '/prices/' %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"/><path d="M7 16.5 10.2 12l2.8 2.2L17.5 8"/><path d="M14.8 8H17.5V10.7"/></svg>시세</a>
+    <a href="/datacenter/players"><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></svg>데이터센터</a>
+    <a href="/meta/cards"{% if nav.path == '/meta/cards' or nav.path == '/meta/cards/' %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M3.5 10.5h17"/></svg>카드</a>
+    <a href="/notices"{% if nav.path == '/notices' or nav.path == '/notices/' %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h7l4 4v12H7z"/><path d="M14 4v4h4"/><path d="M10 12h5M10 16h5"/></svg>공지</a>
+    <a href="/talk"{% if nav.path == '/talk' or nav.path == '/talk/' %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.2"/><circle cx="15" cy="16" r="2.2"/></svg>변수</a>
+    <a href="/daily/dailysquad"{% if nav.path == '/daily' or nav.path.startswith('/daily/') %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5V7M16 3.5V7M4 10h16"/></svg>데일리</a>
+    <a href="/watches"{% if nav.path == '/watches' or nav.path == '/watches/' %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 16.5h11"/><path d="M7.2 16.5V11a4.8 4.8 0 0 1 9.6 0v5.5"/><path d="M10 16.7a2 2 0 0 0 4 0"/></svg>시세 알림</a>
+    <a href="/alerts"{% if nav.path == '/alerts' or nav.path == '/alerts/' %} class="is-current"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5 6.2 6.5h11.6L20 13.5"/><path d="M4 13.5V19h16v-5.5"/><path d="M4 13.5h4.2l1.3 2h5l1.3-2H20"/></svg>받은 알림</a>
+</nav>

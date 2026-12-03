@@ -7,9 +7,11 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>데일리 · {{ title }}</h1>
-    {% include "datacenter/nav.html" %}
 </header>
 
 <main class="dc-detail">
@@ -74,5 +76,7 @@
     {% endif %}
     {% endif %}
 </main>
+</div>
+</div>
 </body>
 </html>

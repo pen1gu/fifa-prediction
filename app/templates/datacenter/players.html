@@ -7,9 +7,11 @@
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main">
 <header class="dc-header">
     <h1>선수 검색</h1>
-    {% include "datacenter/nav.html" %}
 </header>
 
 <form class="dc-toolbar" method="get" action="{{ form_action }}">
@@ -51,5 +53,7 @@
 {% else %}
 {% include "datacenter/player_list.html" %}
 {% endif %}
+</div>
+</div>
 </body>
 </html>
