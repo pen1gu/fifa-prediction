@@ -4,8 +4,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import Date, DateTime, Numeric
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Date, DateTime, JSON, Numeric
 
 from app.seed import SeedError, deserialize_value, serialize_value, load_seed
 
@@ -40,12 +39,12 @@ def test_roundtrip_none_stays_none():
     assert _roundtrip(None, DateTime(timezone=True)) is None
     assert _roundtrip(None, Date()) is None
     assert _roundtrip(None, Numeric()) is None
-    assert _roundtrip(None, JSONB()) is None
+    assert _roundtrip(None, JSON()) is None
 
 
-def test_roundtrip_jsonb_dict():
+def test_roundtrip_json_dict():
     original = {"이름": "손흥민", "tags": [1, None, True], "nested": {"a": "b"}}
-    restored = _roundtrip(original, JSONB())
+    restored = _roundtrip(original, JSON())
     assert isinstance(restored, dict)
     assert restored == original
 

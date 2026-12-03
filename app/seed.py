@@ -11,10 +11,10 @@ from sqlalchemy import (
     bindparam,
     create_engine,
     func,
+    insert,
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.db import Base, database_url
@@ -60,7 +60,7 @@ def load_seed(directory: Path) -> dict[str, int]:
                 rows = [_deserialize_row(table, item) for item in payloads[table.name]]
                 _upsert_chunks(session, table, rows)
                 session.commit()
-                _sync_identity_sequences(session, table)
+                _sync_identity_sequences(session, table, engine)
                 counts[table.name] = len(rows)
         return counts
     finally:
@@ -146,16 +146,8 @@ def _write_json(path: Path, payload: list) -> None:
 
 
 def _seed_engine() -> Engine:
-    return create_engine(_driver_url(database_url()))
-
-
-def _driver_url(url: str) -> str:
-    if url.startswith("postgresql+psycopg://"):
-        return url
-    for prefix in ("postgresql://", "postgres://"):
-        if url.startswith(prefix):
-            return "postgresql+psycopg://" + url[len(prefix) :]
-    return url
+    from app.db import _sqlalchemy_url
+    return create_engine(_sqlalchemy_url(database_url()))
 
 
 def _upsert_chunks(session: Session, table, rows: list[dict[str, object]]) -> None:
@@ -167,30 +159,36 @@ def _upsert_chunks(session: Session, table, rows: list[dict[str, object]]) -> No
 
 
 def _upsert_statement(table):
-    statement = insert(table).values(
-        **{column.name: bindparam(column.name, type_=column.type) for column in table.columns}
-    )
+    from sqlalchemy.dialects import sqlite
+    
     primary_key = {column.name for column in table.primary_key.columns}
     mutable = [column for column in table.columns if column.name not in primary_key]
+    
+    sqlite_stmt = sqlite.insert(table).values(
+        **{column.name: bindparam(column.name, type_=column.type) for column in table.columns}
+    )
+    
     if not mutable:
-        return statement.on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
-    return statement.on_conflict_do_update(
+        return sqlite_stmt.on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
+    
+    return sqlite_stmt.on_conflict_do_update(
         index_elements=list(table.primary_key.columns),
-        set_={column.name: statement.excluded[column.name] for column in mutable},
+        set_={column.name: sqlite_stmt.excluded[column.name] for column in mutable},
     )
 
 
-def _sync_identity_sequences(session: Session, table) -> None:
-    for column in table.columns:
-        if column.identity is None:
-            continue
-        max_id = session.scalar(select(func.max(column)))
-        if max_id is None:
-            continue
-        session.execute(
-            text(
-                "SELECT setval(pg_get_serial_sequence(:table_name, :column_name)::regclass, :max_id)"
-            ),
-            {"table_name": table.name, "column_name": column.name, "max_id": int(max_id)},
-        )
-    session.commit()
+def _sync_identity_sequences(session: Session, table, engine: Engine) -> None:
+    if engine.dialect.name == "postgresql":
+        for column in table.columns:
+            if column.identity is None and not column.autoincrement:
+                continue
+            max_id = session.scalar(select(func.max(column)))
+            if max_id is None:
+                continue
+            session.execute(
+                text(
+                    "SELECT setval(pg_get_serial_sequence(:table_name, :column_name)::regclass, :max_id)"
+                ),
+                {"table_name": table.name, "column_name": column.name, "max_id": int(max_id)},
+            )
+        session.commit()
