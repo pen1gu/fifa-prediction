@@ -11,7 +11,8 @@ from app.squad_purchase import SquadPurchaseError
 
 def test_goal_validation():
     today = date(2026, 12, 4)
-    assert squad_agent.parse_goal("50,000", "2026-12-11", today=today) == (50000, date(2026, 12, 11))
+    assert squad_agent.parse_goal("50.5", "2026-12-11", today=today) == (5_050_000_000, date(2026, 12, 11))
+    assert squad_agent.format_eok(5_050_000_000) == "50.5"
     with pytest.raises(SquadPurchaseError):
         squad_agent.parse_goal("-1", "", today=today)
     with pytest.raises(SquadPurchaseError):

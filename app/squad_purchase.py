@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.crawler import CrawlError, fetch_player_price, parse_player_price
+from app.crawler import CrawlError, PLAYERS_ACTION_CDN_BASE, fetch_player_price, parse_player_price
 
 FEED_URL = "https://fconline.nexon.com/squadmakerapi/SquadMakerFeedProc"
 FEED_ID = re.compile(r"[A-Za-z0-9]{8,32}\Z")
@@ -24,6 +24,7 @@ class PurchaseCard:
     role: str
     strong: int
     price: int | None
+    photo_url: str | None
     verdict: str
     reason: str
     change_pct: float | None
@@ -80,7 +81,19 @@ def _player(card: dict) -> dict | None:
         "role": str(card.get("role") or "-"),
         "strong": strong,
         "price": _number(card.get("price")),
+        "photo_url": _player_image_url(card),
     }
+
+
+def _player_image_url(card: dict) -> str | None:
+    for key in ("thumb", "thumb_custom"):
+        raw = card.get(key)
+        if not isinstance(raw, str):
+            continue
+        path = raw.split("?", 1)[0].lstrip("/")
+        if re.fullmatch(r"playersAction(?:High)?/p[0-9]+(?:_[0-9]+)?\.png", path):
+            return PLAYERS_ACTION_CDN_BASE + path
+    return None
 
 
 def judge_purchase(price: int | None, points: list[dict]) -> tuple[str, str, float | None]:

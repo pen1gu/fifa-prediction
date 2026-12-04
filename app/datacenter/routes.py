@@ -60,7 +60,7 @@ from app.gemini_client import GeminiConfigError, GeminiRequestError
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
 from app.snapshots import format_kst
-from app.squad_agent import parse_goal, refresh_plan, set_plan_preferences, start_plan
+from app.squad_agent import format_eok, parse_goal, refresh_plan, set_plan_preferences, start_plan
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ router = APIRouter()
 templates = Jinja2Templates(
     directory=str(Path(__file__).resolve().parent.parent / "templates")
 )
+templates.env.filters["eok"] = format_eok
 KST = ZoneInfo("Asia/Seoul")
 VIEW_MIN_STRONG = 1
 _USER_ID_MAX = 9223372036854775807
@@ -606,7 +607,7 @@ def datacenter_squad_agent_report(request: Request, token: str):
 
 
 def _agent_context(plan, *, error: str | None):
-    return _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=error, agent_token=plan.token, budget=str(plan.budget_bp or ""), deadline=plan.deadline.isoformat() if plan.deadline else "", creator_choices=CHANNEL_NAMES)
+    return _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=error, agent_token=plan.token, budget=format_eok(plan.budget_bp, digits=8, grouping=False) if plan.budget_bp else "", deadline=plan.deadline.isoformat() if plan.deadline else "", creator_choices=CHANNEL_NAMES)
 
 
 @router.get("/datacenter/squad-purchase/agent/{token}/status")

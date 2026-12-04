@@ -958,6 +958,10 @@ a.dc-watch-row {
 .agent-live-update{grid-column:1/-1;padding:12px;border-radius:9px;background:#e7f6ec;color:#176a53!important}
 .agent-owned{display:flex;align-items:center;gap:5px;margin-top:8px;color:#0d816d;font-size:12px;font-weight:700;cursor:pointer}.agent-owned input{accent-color:#0d816d}
 .agent-recommendation{display:inline-block;padding:5px 9px;border-radius:7px;background:#e1f3e7;color:#176c53;font-size:12px}.purchase-decision small{display:block;margin-top:7px;color:#72858b;font-size:12px;line-height:1.4}
+.purchase-player-identity{display:flex;align-items:center;gap:10px;min-width:0}.purchase-player-identity>div{min-width:0}.purchase-player-identity strong{overflow-wrap:anywhere}
+.purchase-photo{position:relative;display:grid;place-items:center;flex:none;width:54px;height:56px;overflow:hidden;border-radius:11px;background:linear-gradient(145deg,#dff4e5,#d7e8ec);color:#387567;font-weight:800}
+.purchase-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom}
+.purchase-rules{margin:0 0 24px;border:1px solid #d9e7e3;border-radius:15px;background:#fff;color:#405b63}.purchase-rules summary{padding:17px 20px;cursor:pointer;color:#0d816d;font-weight:800}.purchase-rules>div{padding:0 20px 18px;font-size:14px;line-height:1.65}.purchase-rules p{margin:4px 0 12px}.purchase-rules ul{margin:0 0 12px;padding-left:20px}.purchase-rules li+li{margin-top:7px}
 @media(max-width:620px){.purchase-form .agent-goal-fields{grid-template-columns:1fr}.agent-plan{align-items:stretch;flex-direction:column}.agent-plan button{width:100%}}
 @media(max-width:620px){.agent-preferences{grid-template-columns:1fr;padding:20px}.agent-browser-alert{align-items:flex-start;flex-direction:column}}
 .content-page .app-main{background:#f7f9f9}

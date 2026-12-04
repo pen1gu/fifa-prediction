@@ -1,6 +1,7 @@
 """Goal-driven squad purchase checks and explainable on-site alerts."""
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -16,7 +17,16 @@ from app.db import (
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 KST = ZoneInfo("Asia/Seoul")
+BP_PER_EOK = 100_000_000
 ALERT_RECOMMENDATIONS = {"구매 검토", "보유 재검토", "구매 관망"}
+
+
+def format_eok(value: int | None, *, digits: int = 2, grouping: bool = True) -> str:
+    if value is None:
+        return "-"
+    amount = Decimal(value) / BP_PER_EOK
+    formatted = f"{amount:{',' if grouping else ''}.{digits}f}"
+    return formatted.rstrip("0").rstrip(".") if "." in formatted else formatted
 
 
 def parse_goal(budget_text: str, deadline_text: str, *, today: date | None = None) -> tuple[int | None, date | None]:
@@ -24,11 +34,13 @@ def parse_goal(budget_text: str, deadline_text: str, *, today: date | None = Non
     budget = None
     if budget_text.strip():
         try:
-            budget = int(budget_text.replace(",", "").strip())
-        except ValueError as exc:
-            raise SquadPurchaseError("예산은 BP 숫자로 입력해 주세요.") from exc
-        if not 0 < budget <= 10**18:
-            raise SquadPurchaseError("예산은 1~1,000,000,000,000,000,000 BP 사이로 입력해 주세요.")
+            amount_eok = Decimal(budget_text.replace(",", "").strip())
+        except InvalidOperation as exc:
+            raise SquadPurchaseError("예산은 억 BP 숫자로 입력해 주세요. 예: 100") from exc
+        amount_bp = amount_eok * BP_PER_EOK
+        if not amount_eok.is_finite() or not 0 < amount_eok <= 10**10 or amount_bp != amount_bp.to_integral_value():
+            raise SquadPurchaseError("예산은 0보다 크고 소수점 8자리 이하인 억 BP 숫자로 입력해 주세요.")
+        budget = int(amount_bp)
     deadline = None
     if deadline_text.strip():
         try:
@@ -117,7 +129,7 @@ def build_report(result: dict, budget_bp: int | None, deadline: date | None, not
         held = key in owned_keys
         evidence = _evidence(card, notices, quotes, now, creator_filter)
         recommendation, recommendation_reason = _recommendation(held, card.verdict, evidence)
-        item = {"spid": card.spid, "name": card.name, "season": card.season, "role": card.role, "strong": card.strong, "price": card.price, "verdict": card.verdict, "reason": card.reason, "change_pct": card.change_pct, "held": held, "recommendation": recommendation, "recommendation_reason": recommendation_reason, "evidence": evidence}
+        item = {"spid": card.spid, "name": card.name, "season": card.season, "role": card.role, "strong": card.strong, "price": card.price, "photo_url": getattr(card, "photo_url", None), "verdict": card.verdict, "reason": card.reason, "change_pct": card.change_pct, "held": held, "recommendation": recommendation, "recommendation_reason": recommendation_reason, "evidence": evidence}
         cards.append(item)
         old = previous_cards.get(key, {})
         old_evidence = {source["key"] for source in old.get("evidence", []) if "key" in source}

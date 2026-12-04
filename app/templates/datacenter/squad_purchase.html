@@ -17,7 +17,7 @@
     <form class="purchase-form" action="/datacenter/squad-purchase/agent" method="post">
       <label for="feed-id">스쿼드메이커 피드 ID</label>
       <div><input id="feed-id" name="feedId" value="{{ feed_id }}" maxlength="32" pattern="[A-Za-z0-9]{8,32}" placeholder="예: 8BHPL9G8K70X8XR" autocomplete="off" required><button type="submit">구매 계획 시작</button></div>
-      <div class="agent-goal-fields"><label>예산 <span>선택</span><input name="budget" type="number" min="1" max="1000000000000000000" value="{{ budget }}" placeholder="예: 50000000000"><small>BP 단위</small></label><label>구매 기한 <span>선택</span><input name="deadline" type="date" value="{{ deadline }}"><small>오늘부터 30일 이내</small></label></div>
+      <div class="agent-goal-fields"><label>예산 <span>선택</span><input name="budget" type="number" min="0.00000001" max="10000000000" step="any" value="{{ budget }}" placeholder="예: 100"><small>억 BP 단위 · 100 입력 = 100억 BP</small></label><label>구매 기한 <span>선택</span><input name="deadline" type="date" value="{{ deadline }}"><small>오늘부터 30일 이내</small></label></div>
       <small>스쿼드메이커에서 피드 공유 → 저장 후 표시되는 ID를 입력하세요. 후보 선수는 제외합니다.</small>
     </form>
   </header>
@@ -27,7 +27,7 @@
     <div class="purchase-heading"><div><div class="dc-eyebrow">SQUAD REPORT</div><h2>{{ result.name }}</h2><p>포메이션 {{ result.formation }} · 선발 {{ result.cards|length }}명</p></div><a href="/datacenter/squad-purchase">다른 스쿼드 조회</a></div>
     {% if agent_token %}
     <section class="agent-plan" aria-label="에이전트 구매 계획">
-      <div><span class="dc-eyebrow">AGENT PLAN</span><h3>{{ result.status }}</h3><p>{{ result.summary }}</p><p>구매 검토 {{ result.recommended_buy_count or 0 }}명 · 보유 재검토 {{ result.review_hold_count or 0 }}명</p><p>예산 {% if result.budget_bp %}{{ "{:,}".format(result.budget_bp) }} BP{% else %}미설정{% endif %} · 기한 {{ result.deadline or '미설정' }} · {{ result.budget_status }}</p><p>마지막 확인 {{ result.checked_at }} · 다음 확인 {{ result.next_check_at or '없음' }}</p></div>
+      <div><span class="dc-eyebrow">AGENT PLAN</span><h3>{{ result.status }}</h3><p>{{ result.summary }}</p><p>구매 검토 {{ result.recommended_buy_count or 0 }}명 · 보유 재검토 {{ result.review_hold_count or 0 }}명</p><p>예산 {% if result.budget_bp %}{{ result.budget_bp|eok }}억 BP{% else %}미설정{% endif %} · 기한 {{ result.deadline or '미설정' }} · {{ result.budget_status }}</p><p>마지막 확인 {{ result.checked_at }} · 다음 확인 {{ result.next_check_at or '없음' }}</p></div>
       <form action="/datacenter/squad-purchase/agent/{{ agent_token }}/refresh" method="post"><button type="submit">지금 다시 점검</button></form>
     </section>
     {% if result.alerts %}<div class="agent-alert" role="status"><strong>새로운 변화</strong>{% for alert in result.alerts %}<p>{{ alert }}</p>{% endfor %}</div>{% endif %}
@@ -39,15 +39,16 @@
     </section>
     {% endif %}
     <div class="purchase-stats">
-      <article><span>선발 기준가 합계</span><strong>{{ "{:,}".format(result.total_price) }} <small>BP</small></strong><p>가격 확인 {{ result.priced_count }}명</p></article>
+      <article><span>선발 기준가 합계</span><strong>{{ result.total_price|eok }}<small>억 BP</small></strong><p>{{ "{:,}".format(result.total_price) }} BP · 가격 확인 {{ result.priced_count }}명</p></article>
       <article><span>가격 기준 지금 검토</span><strong>{{ result.buy_count }} <small>명</small></strong><p>최근 하락 · 낮은 가격대</p></article>
       <article><span>가격 기준 1~3일 관망</span><strong>{{ result.wait_count }} <small>명</small></strong><p>최근 상승 · 높은 가격대</p></article>
     </div>
+    <details class="purchase-rules"><summary>구매 검토·관망 기준 보기</summary><div><p>선수별 최근 시세 그래프에서 최대 7개 가격을 비교합니다. 유효한 가격이 5개 미만이면 판단을 보류합니다.</p><ul><li><strong>지금 검토:</strong> 첫 관측값보다 마지막 값이 5% 이상 하락했고, 현재가가 최근 최저~최고 범위의 아래쪽 40% 이내일 때.</li><li><strong>1~3일 관망:</strong> 같은 기간 가격이 5% 이상 상승했거나, 현재가가 최근 범위의 위쪽 20%에 있을 때.</li><li><strong>가격 확인:</strong> 위 두 조건에 해당하지 않을 때. 실제 매물과 거래량을 추가로 확인해야 합니다.</li></ul><p>유튜버의 최근 하락 의견은 관심 선수의 구매 판단을 관망으로 바꾸고, 보유 선수는 보유 재검토로 표시합니다. 관련 공식 공지는 원문 확인 대상으로 표시하며 방향을 자동으로 단정하지 않습니다. 1~3일은 재확인 권장 기간이며 미래 가격 예측이 아닙니다.</p></div></details>
     <section class="purchase-list"><div class="purchase-list-title"><h2>선수별 구매 타이밍</h2><span>최근 가격 흐름 기준</span></div>
       {% for card in result.cards %}
       <article class="purchase-row">
         <span class="purchase-role">{{ card.role|upper }}</span>
-        <div class="purchase-player"><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강</span>{% if agent_token %}<label class="agent-owned"><input type="checkbox" name="held" value="{{ card.spid }}:{{ card.strong }}" form="agent-preferences"{% if card.held %} checked{% endif %}> 이미 보유 중</label>{% endif %}</div>
+        <div class="purchase-player"><div class="purchase-player-identity"><span class="purchase-photo"><span>{{ card.name[:1] }}</span>{% if card.photo_url %}<img src="{{ card.photo_url }}" alt="{{ card.name }} 선수 사진" loading="lazy" onerror="this.hidden=true">{% endif %}</span><div><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강</span></div></div>{% if agent_token %}<label class="agent-owned"><input type="checkbox" name="held" value="{{ card.spid }}:{{ card.strong }}" form="agent-preferences"{% if card.held %} checked{% endif %}> 이미 보유 중</label>{% endif %}</div>
         <div class="purchase-price"><strong>{% if card.price %}{{ "{:,}".format(card.price) }} BP{% else %}가격 없음{% endif %}</strong><span>{% if card.change_pct is not none %}최근 {{ "%+.1f"|format(card.change_pct) }}%{% else %}비교 불가{% endif %}</span></div>
         <div class="purchase-decision">{% if agent_token %}<b class="agent-recommendation">{{ card.recommendation or card.verdict }}</b><span>{{ card.recommendation_reason or card.reason }}</span><small>가격 판단: {{ card.verdict }} · {{ card.reason }}</small>{% else %}<b class="decision-{{ 'buy' if card.verdict == '지금 검토' else 'wait' if card.verdict == '1~3일 관망' else 'hold' }}">{{ card.verdict }}</b><span>{{ card.reason }}</span>{% endif %}{% if agent_token and card.evidence %}<div class="agent-evidence">최근 관련 자료{% for item in card.evidence %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.type }}{% if item.direction == 'up' %} · 상승 의견{% elif item.direction == 'down' %} · 하락 의견{% endif %} · {{ item.scope or '선수명 일치' }} · {{ item.label }}</a>{% endfor %}</div>{% endif %}</div>
       </article>
