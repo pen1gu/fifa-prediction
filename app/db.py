@@ -225,11 +225,59 @@ class AppUser(Base):
     subscribed: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
+class SquadAgentPlan(Base):
+    __tablename__ = "squad_agent_plans"
+
+    token: Mapped[str] = mapped_column(Text, primary_key=True)
+    feed_id: Mapped[str] = mapped_column(Text, nullable=False)
+    budget_bp: Mapped[int | None] = mapped_column(BigInteger)
+    deadline: Mapped[date | None] = mapped_column(Date)
+    report: Mapped[dict] = mapped_column(_JSON_TYPE, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AlertInbox(Base):
     __tablename__ = "alert_inbox"
 
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     alert_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+
+
+def save_squad_agent_plan(token: str, feed_id: str, budget_bp: int | None, deadline: date | None, report: dict, checked_at: datetime, next_check_at: datetime | None) -> None:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    with Session(engine) as session:
+        session.add(SquadAgentPlan(token=token, feed_id=feed_id, budget_bp=budget_bp, deadline=deadline, report=report, created_at=checked_at, checked_at=checked_at, next_check_at=next_check_at))
+        session.commit()
+
+
+def get_squad_agent_plan(token: str) -> SquadAgentPlan | None:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    with Session(engine) as session:
+        return session.get(SquadAgentPlan, token)
+
+
+def list_due_squad_agent_plans(now: datetime) -> list[str]:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    with Session(engine) as session:
+        return list(session.scalars(select(SquadAgentPlan.token).where(SquadAgentPlan.next_check_at <= now)))
+
+
+def update_squad_agent_plan(token: str, report: dict, checked_at: datetime, next_check_at: datetime | None) -> None:
+    engine = _current_engine()
+    _ensure_schema(engine)
+    with Session(engine) as session:
+        plan = session.get(SquadAgentPlan, token)
+        if plan is None:
+            raise LookupError("구매 계획을 찾지 못했습니다.")
+        plan.report = report
+        plan.checked_at = checked_at
+        plan.next_check_at = next_check_at
+        session.commit()
 
 
 @dataclass(frozen=True)

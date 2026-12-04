@@ -2,11 +2,11 @@ import logging
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -34,6 +34,7 @@ from app.db import (
     TalkEventRow,
     TalkQuoteRow,
     get_card,
+    get_squad_agent_plan,
     get_daily_snapshot,
     get_notice_schedule,
     get_price_watch,
@@ -59,6 +60,7 @@ from app.gemini_client import GeminiConfigError, GeminiRequestError
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
 from app.snapshots import format_kst
+from app.squad_agent import parse_goal, refresh_plan, start_plan
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 logger = logging.getLogger(__name__)
@@ -564,7 +566,7 @@ def datacenter_talk(request: Request):
 
 @router.get("/datacenter/squad-purchase", response_class=HTMLResponse)
 def datacenter_squad_purchase(request: Request, feed_id: str = Query(default="", alias="feedId")):
-    context = _view("squad_purchase", feed_id=feed_id, result=None, error=None)
+    context = _view("squad_purchase", feed_id=feed_id, result=None, error=None, agent_token=None, budget="", deadline="")
     if feed_id:
         try:
             context["feed_id"] = parse_feed_id(feed_id)
@@ -572,6 +574,50 @@ def datacenter_squad_purchase(request: Request, feed_id: str = Query(default="",
         except SquadPurchaseError as exc:
             context["error"] = str(exc)
     return _page(request, "datacenter/squad_purchase.html", context)
+
+
+@router.post("/datacenter/squad-purchase/agent", response_class=HTMLResponse)
+async def datacenter_start_squad_agent(request: Request):
+    body = await request.body()
+    if len(body) > 4096:
+        raise HTTPException(status_code=413, detail="입력 크기가 너무 큽니다.")
+    fields = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    feed_id = fields.get("feedId", [""])[0]
+    budget_text = fields.get("budget", [""])[0]
+    deadline_text = fields.get("deadline", [""])[0]
+    try:
+        budget_bp, deadline = parse_goal(budget_text, deadline_text)
+        token = start_plan(feed_id, budget_bp, deadline)
+    except (SquadPurchaseError, SQLAlchemyError) as exc:
+        context = _view("squad_purchase", feed_id=feed_id, result=None, error=str(exc), agent_token=None, budget=budget_text, deadline=deadline_text)
+        return _page(request, "datacenter/squad_purchase.html", context)
+    return RedirectResponse(f"/datacenter/squad-purchase/agent/{token}", status_code=303)
+
+
+@router.get("/datacenter/squad-purchase/agent/{token}", response_class=HTMLResponse)
+def datacenter_squad_agent_report(request: Request, token: str):
+    if len(token) != 32 or any(char not in "0123456789abcdef" for char in token):
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    plan = get_squad_agent_plan(token)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    context = _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=None, agent_token=token, budget=str(plan.budget_bp or ""), deadline=plan.deadline.isoformat() if plan.deadline else "")
+    return _page(request, "datacenter/squad_purchase.html", context)
+
+
+@router.post("/datacenter/squad-purchase/agent/{token}/refresh", response_class=HTMLResponse)
+def datacenter_refresh_squad_agent(request: Request, token: str):
+    if len(token) != 32 or any(char not in "0123456789abcdef" for char in token):
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    try:
+        refresh_plan(token)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    except SquadPurchaseError as exc:
+        plan = get_squad_agent_plan(token)
+        context = _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=str(exc), agent_token=token, budget=str(plan.budget_bp or ""), deadline=plan.deadline.isoformat() if plan.deadline else "")
+        return _page(request, "datacenter/squad_purchase.html", context)
+    return RedirectResponse(f"/datacenter/squad-purchase/agent/{token}", status_code=303)
 
 
 @router.get("/datacenter/daily/{kind}", response_class=HTMLResponse)
