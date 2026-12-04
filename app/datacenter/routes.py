@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
+from app.datacenter.media import CHANNELS, player_photo, video_thumbnail
 from app.datacenter.present import (
     card_only_detail_view,
     chart_price_points,
@@ -538,6 +539,8 @@ def datacenter_talk(request: Request):
                 error=_db_error(exc),
                 last_run_at="-",
                 next_run_at="-",
+                quote_count=0,
+                channel_count=0,
             ),
         )
     last_run_at = format_kst(schedule.last_run_at) if schedule else "-"
@@ -553,6 +556,8 @@ def datacenter_talk(request: Request):
             error=None,
             last_run_at=last_run_at,
             next_run_at=next_run_at,
+            quote_count=len(quotes),
+            channel_count=len({quote.channel_name for quote in quotes}),
         ),
     )
 
@@ -892,6 +897,7 @@ def _judgment_view(row: PriceJudgmentRow) -> dict:
 def _talk_events(events: list[TalkEventRow], quotes: list[TalkQuoteRow]) -> list[dict]:
     grouped: dict[str, list[dict]] = {}
     for quote in quotes:
+        channel = CHANNELS.get(quote.channel_code or "")
         grouped.setdefault(quote.event_key, []).append(
             {
                 "direction": _talk_direction(quote.direction),
@@ -901,6 +907,10 @@ def _talk_events(events: list[TalkEventRow], quotes: list[TalkQuoteRow]) -> list
                 "quote": quote.quote,
                 "video_title": quote.video_title or "영상",
                 "video_url": quote.video_url,
+                "video_thumbnail": video_thumbnail(quote.video_id),
+                "channel_url": channel[0] if channel else None,
+                "channel_avatar": channel[1] if channel else None,
+                "player_photo": player_photo(quote.subject),
             }
         )
     return [
