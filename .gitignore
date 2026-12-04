@@ -4,3 +4,5 @@
 .local/
 __pycache__/
 *.pyc
+data/app.sqlite3
+data/app.sqlite3-*

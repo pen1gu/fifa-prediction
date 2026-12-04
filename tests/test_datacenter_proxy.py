@@ -9,7 +9,7 @@ def test_local_datacenter_ui():
     response = client.get("/datacenter/players")
     assert response.status_code == 200
     assert "datacenter.css" in response.text
-    assert "player_list" in response.text or "PostgreSQL" in response.text
+    assert "player_list" in response.text or "적재된 선수가 없습니다" in response.text
     assert "players_shell" not in response.text
     assert "bootstrap.js" not in response.text
 
@@ -44,7 +44,7 @@ def test_datacenter_cards_has_strong_selector():
     assert 'name="strong"' in response.text
     assert 'value="1" selected' in response.text
     assert 'value="13"' in response.text
-    assert "선수명을 입력하면 카드를 찾습니다." in response.text or "PostgreSQL" in response.text
+    assert "선수명을 입력하면 카드를 찾습니다." in response.text or "적재된 카드가 없습니다" in response.text
     assert client.get("/datacenter/cards?strong=0").status_code == 422
     assert client.get("/datacenter/cards?sort=nope").status_code == 422
     assert client.get("/datacenter/cards?order=sideways").status_code == 422
@@ -60,4 +60,4 @@ def test_root_serves_local_datacenter():
     client = TestClient(app)
     response = client.get("/")
     assert response.status_code == 200
-    assert "player_list" in response.text or "PostgreSQL" in response.text
+    assert "player_list" in response.text or "적재된 선수가 없습니다" in response.text

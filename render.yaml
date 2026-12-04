@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: fifa-prediction
+    runtime: python
+    plan: free
+    buildCommand: bash scripts/build_for_render.sh
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:///data/app.sqlite3
+      - key: PYTHON_VERSION
+        value: 3.11
