@@ -13,6 +13,17 @@ CHANNELS = {
     "yr": ("https://www.youtube.com/@99Ramos", "https://yt3.googleusercontent.com/frAoO2ONfWT9v2m-hzRhNiXOR6i-kAWlsuQ8cm9SM3VzqzwJMSFUFXm2ky0GOLbwwP4fGUcsoQ=s900-c-k-c0x00ffffff-no-rj"),
 }
 
+CHANNEL_NAMES = {
+    "mj": "엠제이 TV",
+    "bank": "게임하는뱅커",
+    "buk": "존잘벅이",
+    "girl": "피파소녀",
+    "pk": "두치와뿌꾸",
+    "info": "피파정보통",
+    "bk": "빡겜",
+    "yr": "양라",
+}
+
 PLAYER_PHOTOS = {
     "음바페": "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/playersAction/p854231747_26.png",
     "리베리": "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/playersAction/p877156616.png",

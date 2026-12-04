@@ -950,7 +950,16 @@ a.dc-watch-row {
 .agent-alert p{margin:6px 0 0}
 .agent-evidence{display:grid;gap:5px;margin-top:10px;font-size:12px;color:#5c7880}
 .agent-evidence a{color:#0d816d;text-decoration:underline;text-underline-offset:2px}
+.agent-preferences{display:grid;grid-template-columns:minmax(210px,1fr) minmax(220px,1fr);gap:16px 28px;margin:0 0 22px;padding:24px;border:1px solid #d7e5df;border-radius:18px;background:#fff}
+.agent-preferences h3{margin:5px 0 8px;font-size:20px}.agent-preferences p{margin:0;color:#60747a;font-size:13px;line-height:1.5}
+.agent-preferences form{display:grid;gap:8px;align-content:start}.agent-preferences form label{font-size:13px;font-weight:800}.agent-preferences select{width:100%;padding:11px 12px;border:1px solid #cbded8;border-radius:9px;background:#fff;font:inherit}
+.agent-preferences button{border:0;border-radius:9px;padding:11px 14px;background:#0d816d;color:#fff;font:inherit;font-weight:800;cursor:pointer}
+.agent-browser-alert{display:flex;align-items:center;gap:12px;grid-column:1/-1}.agent-browser-alert button{background:#e6f5ed;color:#0d6f5e}.agent-browser-alert small{color:#657c80}
+.agent-live-update{grid-column:1/-1;padding:12px;border-radius:9px;background:#e7f6ec;color:#176a53!important}
+.agent-owned{display:flex;align-items:center;gap:5px;margin-top:8px;color:#0d816d;font-size:12px;font-weight:700;cursor:pointer}.agent-owned input{accent-color:#0d816d}
+.agent-recommendation{display:inline-block;padding:5px 9px;border-radius:7px;background:#e1f3e7;color:#176c53;font-size:12px}.purchase-decision small{display:block;margin-top:7px;color:#72858b;font-size:12px;line-height:1.4}
 @media(max-width:620px){.purchase-form .agent-goal-fields{grid-template-columns:1fr}.agent-plan{align-items:stretch;flex-direction:column}.agent-plan button{width:100%}}
+@media(max-width:620px){.agent-preferences{grid-template-columns:1fr;padding:20px}.agent-browser-alert{align-items:flex-start;flex-direction:column}}
 .content-page .app-main{background:#f7f9f9}
 .content-hero{padding:44px clamp(24px,4.5vw,58px);background:radial-gradient(circle at 85% 5%,#285b62,#163541 48%,#102c38);color:#fff}
 .content-hero .dc-eyebrow{color:#b8ef65}

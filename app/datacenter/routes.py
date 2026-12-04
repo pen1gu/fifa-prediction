@@ -11,7 +11,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
-from app.datacenter.media import CHANNELS, player_photo, video_thumbnail
+from app.datacenter.media import CHANNELS, CHANNEL_NAMES, player_photo, video_thumbnail
 from app.datacenter.present import (
     card_only_detail_view,
     chart_price_points,
@@ -60,7 +60,7 @@ from app.gemini_client import GeminiConfigError, GeminiRequestError
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
 from app.snapshots import format_kst
-from app.squad_agent import parse_goal, refresh_plan, start_plan
+from app.squad_agent import parse_goal, refresh_plan, set_plan_preferences, start_plan
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 logger = logging.getLogger(__name__)
@@ -601,8 +601,43 @@ def datacenter_squad_agent_report(request: Request, token: str):
     plan = get_squad_agent_plan(token)
     if plan is None:
         raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
-    context = _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=None, agent_token=token, budget=str(plan.budget_bp or ""), deadline=plan.deadline.isoformat() if plan.deadline else "")
+    context = _agent_context(plan, error=None)
     return _page(request, "datacenter/squad_purchase.html", context)
+
+
+def _agent_context(plan, *, error: str | None):
+    return _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=error, agent_token=plan.token, budget=str(plan.budget_bp or ""), deadline=plan.deadline.isoformat() if plan.deadline else "", creator_choices=CHANNEL_NAMES)
+
+
+@router.get("/datacenter/squad-purchase/agent/{token}/status")
+def datacenter_squad_agent_status(token: str):
+    if len(token) != 32 or any(char not in "0123456789abcdef" for char in token):
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    plan = get_squad_agent_plan(token)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    next_check = plan.next_check_at
+    if next_check is not None and next_check.tzinfo is None:
+        next_check = next_check.replace(tzinfo=timezone.utc)
+    return {"events": plan.report.get("alert_events", []), "checked_at": plan.report.get("checked_at"), "due": next_check is not None and next_check <= datetime.now(timezone.utc)}
+
+
+@router.post("/datacenter/squad-purchase/agent/{token}/preferences", response_class=HTMLResponse)
+async def datacenter_squad_agent_preferences(request: Request, token: str):
+    if len(token) != 32 or any(char not in "0123456789abcdef" for char in token):
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    body = await request.body()
+    if len(body) > 4096:
+        raise HTTPException(status_code=413, detail="입력 크기가 너무 큽니다.")
+    fields = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    try:
+        set_plan_preferences(token, fields.get("held", []), fields.get("creator", [""])[0])
+    except LookupError:
+        raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
+    except SquadPurchaseError as exc:
+        plan = get_squad_agent_plan(token)
+        return _page(request, "datacenter/squad_purchase.html", _agent_context(plan, error=str(exc)))
+    return RedirectResponse(f"/datacenter/squad-purchase/agent/{token}", status_code=303)
 
 
 @router.post("/datacenter/squad-purchase/agent/{token}/refresh", response_class=HTMLResponse)
@@ -615,8 +650,7 @@ def datacenter_refresh_squad_agent(request: Request, token: str):
         raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
     except SquadPurchaseError as exc:
         plan = get_squad_agent_plan(token)
-        context = _view("squad_purchase", feed_id=plan.feed_id, result=plan.report, error=str(exc), agent_token=token, budget=str(plan.budget_bp or ""), deadline=plan.deadline.isoformat() if plan.deadline else "")
-        return _page(request, "datacenter/squad_purchase.html", context)
+        return _page(request, "datacenter/squad_purchase.html", _agent_context(plan, error=str(exc)))
     return RedirectResponse(f"/datacenter/squad-purchase/agent/{token}", status_code=303)
 
 

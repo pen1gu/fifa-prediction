@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from app.datacenter.media import CHANNEL_NAMES
 from app.db import (
     get_squad_agent_plan,
     list_due_squad_agent_plans,
@@ -15,6 +16,7 @@ from app.db import (
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 KST = ZoneInfo("Asia/Seoul")
+ALERT_RECOMMENDATIONS = {"구매 검토", "보유 재검토", "구매 관망"}
 
 
 def parse_goal(budget_text: str, deadline_text: str, *, today: date | None = None) -> tuple[int | None, date | None]:
@@ -38,7 +40,7 @@ def parse_goal(budget_text: str, deadline_text: str, *, today: date | None = Non
     return budget, deadline
 
 
-def _evidence(card, notices, quotes, now: datetime) -> list[dict]:
+def _evidence(card, notices, quotes, now: datetime, creator_filter: str | None) -> list[dict]:
     found = []
     cutoff = now - timedelta(days=7)
     name = card.name.strip()
@@ -52,38 +54,83 @@ def _evidence(card, notices, quotes, now: datetime) -> list[dict]:
             posted = posted.replace(tzinfo=timezone.utc)
         if posted < cutoff:
             continue
-        if name in (notice.title or "") or name in (notice.body or ""):
-            found.append({"type": "공식 공지", "label": notice.title, "url": notice.source_url})
-            if len(found) == 2:
+        text = (notice.title or "") + " " + (notice.body or "")
+        if name in text:
+            scope = "선수·시즌 일치" if card.season and card.season in text else "선수명 일치 · 시즌 미확인"
+            found.append({"key": "notice:" + notice.source_url, "type": "공식 공지", "label": notice.title, "url": notice.source_url, "direction": None, "scope": scope})
+            if len(found) == 3:
                 return found
     for quote in quotes:
         spoken = getattr(quote, "spoken_on", None)
         if spoken is None or spoken < cutoff.astimezone(KST).date():
             continue
-        if name in (quote.subject or "") or name in (quote.quote or ""):
-            found.append({"type": "유튜버 의견", "label": quote.channel_name + " · " + quote.video_title, "url": quote.video_url})
-            if len(found) == 2:
+        if creator_filter and getattr(quote, "channel_code", None) != creator_filter:
+            continue
+        text = (quote.subject or "") + " " + (quote.quote or "")
+        if name in text:
+            scope = "선수·시즌 일치" if card.season and card.season in text else "선수명 일치 · 시즌 미확인"
+            found.append({"key": "video:" + quote.video_url + ":" + str(getattr(quote, "start_sec", 0)), "type": "유튜버 의견", "label": quote.channel_name + " · " + (quote.video_title or "영상"), "url": quote.video_url, "direction": quote.direction if quote.direction in {"up", "down"} else None, "scope": scope})
+            if len(found) == 3:
                 break
     return found
 
 
+def _recommendation(held: bool, price_verdict: str, evidence: list[dict]) -> tuple[str, str]:
+    directions = {item["direction"] for item in evidence if item["type"] == "유튜버 의견" and item["direction"]}
+    if len(directions) > 1:
+        return "의견 엇갈림", "최근 발언의 방향이 달라 원문과 가격을 함께 확인해 주세요."
+    if held:
+        if "down" in directions:
+            return "보유 재검토", "최근 하락 의견이 확인됐습니다. 매도 여부는 현재 매물과 함께 판단하세요."
+        if "up" in directions:
+            return "보유 유지 검토", "최근 상승 의견이 확인됐습니다. 추가 구매는 가격 구간을 따로 확인하세요."
+        if any(item["type"] == "공식 공지" for item in evidence):
+            return "공지 확인", "관련 공식 공지가 있습니다. 적용 대상과 기간을 원문에서 확인하세요."
+        return "보유 점검", "최근 직접 관련된 새 발언이나 공지가 없습니다."
+    if "down" in directions:
+        return "구매 관망", "최근 하락 의견이 확인돼 다음 가격 점검을 기다립니다."
+    if "up" in directions:
+        if price_verdict == "지금 검토":
+            return "구매 검토", "최근 상승 의견과 낮은 가격 구간이 함께 확인됐습니다. 실제 매물을 확인하세요."
+        return "가격 확인 후 관망", "상승 의견은 있지만 현재 가격이 낮은 구간이라는 근거는 부족합니다."
+    if any(item["type"] == "공식 공지" for item in evidence):
+        return "공지 확인", "관련 공식 공지가 있습니다. 시세 영향은 원문 확인 후 판단하세요."
+    if price_verdict == "지금 검토":
+        return "구매 검토", "최근 가격이 낮은 구간입니다. 실제 매물과 거래량을 확인하세요."
+    return price_verdict, "최근 가격 흐름을 기준으로 판단했습니다."
+
+
 def build_report(result: dict, budget_bp: int | None, deadline: date | None, notices: list, quotes: list, *, now: datetime, previous: dict | None = None) -> tuple[dict, datetime | None]:
     cards = []
-    previous_verdicts = {str(item["spid"]) + ":" + str(item["strong"]): item["verdict"] for item in (previous or {}).get("cards", [])}
+    previous_cards = {str(item["spid"]) + ":" + str(item["strong"]): item for item in (previous or {}).get("cards", [])}
+    owned_keys = set((previous or {}).get("owned_keys", []))
+    creator_filter = (previous or {}).get("creator_filter") or None
     alerts = list((previous or {}).get("alerts", []))[-8:]
+    alert_events = list((previous or {}).get("alert_events", []))[-8:]
+
+    def add_alert(message: str) -> None:
+        alerts.append(message)
+        alert_events.append({"id": uuid4().hex, "message": message})
+
     for card in result["cards"]:
         key = f"{card.spid}:{card.strong}"
-        item = {"spid": card.spid, "name": card.name, "season": card.season, "role": card.role, "strong": card.strong, "price": card.price, "verdict": card.verdict, "reason": card.reason, "change_pct": card.change_pct, "evidence": _evidence(card, notices, quotes, now)}
+        held = key in owned_keys
+        evidence = _evidence(card, notices, quotes, now, creator_filter)
+        recommendation, recommendation_reason = _recommendation(held, card.verdict, evidence)
+        item = {"spid": card.spid, "name": card.name, "season": card.season, "role": card.role, "strong": card.strong, "price": card.price, "verdict": card.verdict, "reason": card.reason, "change_pct": card.change_pct, "held": held, "recommendation": recommendation, "recommendation_reason": recommendation_reason, "evidence": evidence}
         cards.append(item)
-        if previous and card.verdict == "지금 검토" and previous_verdicts.get(key) != "지금 검토":
-            message = f"{card.name} {card.strong}강이 지금 검토 대상으로 바뀌었습니다."
-            if message not in alerts:
-                alerts.append(message)
+        old = previous_cards.get(key, {})
+        old_evidence = {source["key"] for source in old.get("evidence", []) if "key" in source}
+        for source in evidence:
+            if source["key"] not in old_evidence:
+                add_alert(f"{card.name} {card.strong}강 관련 {source['type']}이 확인됐습니다: {source['label']}")
+        if previous and recommendation in ALERT_RECOMMENDATIONS and old.get("recommendation") != recommendation:
+            add_alert(f"{card.name} {card.strong}강: {recommendation} · {recommendation_reason}")
     total = result["total_price"]
     priced_count = result["priced_count"]
     budget_status = "미설정" if budget_bp is None else "확인 불가" if priced_count != len(cards) else "예산 이내" if total <= budget_bp else "예산 초과"
     if previous and budget_status == "예산 이내" and previous.get("budget_status") == "예산 초과":
-        alerts.append("스쿼드 기준가 합계가 설정한 예산 이내로 내려왔습니다.")
+        add_alert("스쿼드 기준가 합계가 설정한 예산 이내로 내려왔습니다.")
     local_now = now.astimezone(KST)
     if deadline and local_now.date() > deadline:
         next_check = None
@@ -102,7 +149,7 @@ def build_report(result: dict, budget_bp: int | None, deadline: date | None, not
         summary = f"{result['buy_count']}명이 낮은 가격 구간입니다. 실제 매물과 거래량을 확인해 보세요."
     else:
         summary = "지금은 구매 판단을 뒷받침할 시세 근거가 부족합니다. 다음 점검을 기다려 주세요."
-    report = {"name": result["name"], "formation": result["formation"], "cards": cards, "total_price": total, "priced_count": priced_count, "buy_count": result["buy_count"], "wait_count": result["wait_count"], "budget_bp": budget_bp, "budget_status": budget_status, "deadline": deadline.isoformat() if deadline else None, "checked_at": local_now.strftime("%Y-%m-%d %H:%M"), "next_check_at": next_check.astimezone(KST).strftime("%Y-%m-%d %H:%M") if next_check else None, "status": status, "summary": summary, "alerts": alerts[-10:]}
+    report = {"name": result["name"], "formation": result["formation"], "cards": cards, "total_price": total, "priced_count": priced_count, "buy_count": result["buy_count"], "wait_count": result["wait_count"], "recommended_buy_count": sum(item["recommendation"] == "구매 검토" for item in cards), "review_hold_count": sum(item["recommendation"] == "보유 재검토" for item in cards), "budget_bp": budget_bp, "budget_status": budget_status, "deadline": deadline.isoformat() if deadline else None, "checked_at": local_now.strftime("%Y-%m-%d %H:%M"), "next_check_at": next_check.astimezone(KST).strftime("%Y-%m-%d %H:%M") if next_check else None, "status": status, "summary": summary, "owned_keys": sorted(owned_keys), "creator_filter": creator_filter, "alerts": alerts[-10:], "alert_events": alert_events[-10:]}
     return report, next_check
 
 
@@ -132,6 +179,25 @@ def refresh_plan(token: str) -> None:
         raise LookupError("구매 계획을 찾지 못했습니다.")
     report, checked_at, next_check = _check(plan.feed_id, plan.budget_bp, plan.deadline, plan.report)
     update_squad_agent_plan(token, report, checked_at, next_check)
+
+
+def set_plan_preferences(token: str, held_keys: list[str], creator_filter: str) -> None:
+    plan = get_squad_agent_plan(token)
+    if plan is None:
+        raise LookupError("구매 계획을 찾지 못했습니다.")
+    allowed = {f"{card['spid']}:{card['strong']}" for card in plan.report.get("cards", [])}
+    selected = set(held_keys)
+    if len(held_keys) > 11 or not selected <= allowed:
+        raise SquadPurchaseError("보유 선수 선택을 다시 확인해 주세요.")
+    if creator_filter and creator_filter not in CHANNEL_NAMES:
+        raise SquadPurchaseError("선택한 유튜버를 찾지 못했습니다.")
+    report = dict(plan.report)
+    report["owned_keys"] = sorted(selected)
+    report["creator_filter"] = creator_filter or None
+    for card in report.get("cards", []):
+        card["held"] = f"{card['spid']}:{card['strong']}" in selected
+    update_squad_agent_plan(token, report, plan.checked_at, datetime.now(timezone.utc))
+    refresh_plan(token)
 
 
 def run_due_plans(now: datetime | None = None) -> tuple[int, int]:

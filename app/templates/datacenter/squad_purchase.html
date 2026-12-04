@@ -27,32 +27,89 @@
     <div class="purchase-heading"><div><div class="dc-eyebrow">SQUAD REPORT</div><h2>{{ result.name }}</h2><p>포메이션 {{ result.formation }} · 선발 {{ result.cards|length }}명</p></div><a href="/datacenter/squad-purchase">다른 스쿼드 조회</a></div>
     {% if agent_token %}
     <section class="agent-plan" aria-label="에이전트 구매 계획">
-      <div><span class="dc-eyebrow">AGENT PLAN</span><h3>{{ result.status }}</h3><p>{{ result.summary }}</p><p>예산 {% if result.budget_bp %}{{ "{:,}".format(result.budget_bp) }} BP{% else %}미설정{% endif %} · 기한 {{ result.deadline or '미설정' }} · {{ result.budget_status }}</p><p>마지막 확인 {{ result.checked_at }} · 다음 확인 {{ result.next_check_at or '없음' }}</p></div>
+      <div><span class="dc-eyebrow">AGENT PLAN</span><h3>{{ result.status }}</h3><p>{{ result.summary }}</p><p>구매 검토 {{ result.recommended_buy_count or 0 }}명 · 보유 재검토 {{ result.review_hold_count or 0 }}명</p><p>예산 {% if result.budget_bp %}{{ "{:,}".format(result.budget_bp) }} BP{% else %}미설정{% endif %} · 기한 {{ result.deadline or '미설정' }} · {{ result.budget_status }}</p><p>마지막 확인 {{ result.checked_at }} · 다음 확인 {{ result.next_check_at or '없음' }}</p></div>
       <form action="/datacenter/squad-purchase/agent/{{ agent_token }}/refresh" method="post"><button type="submit">지금 다시 점검</button></form>
     </section>
     {% if result.alerts %}<div class="agent-alert" role="status"><strong>새로운 변화</strong>{% for alert in result.alerts %}<p>{{ alert }}</p>{% endfor %}</div>{% endif %}
+    <section class="agent-preferences" aria-label="선수 보유 상태와 유튜버 설정">
+      <div><span class="dc-eyebrow">WATCH SETTINGS</span><h3>보유 선수와 유튜버 설정</h3><p>아래 선수 중 이미 보유한 카드를 체크하세요. 선택한 유튜버의 최근 발언과 공식 공지를 추적합니다.</p></div>
+      <form id="agent-preferences" action="/datacenter/squad-purchase/agent/{{ agent_token }}/preferences" method="post"><label for="creator-filter">추적할 유튜버</label><select id="creator-filter" name="creator"><option value="">전체 유튜버</option>{% for code, name in creator_choices.items() %}<option value="{{ code }}"{% if result.creator_filter == code %} selected{% endif %}>{{ name }}</option>{% endfor %}</select><button type="submit">설정 저장 및 다시 점검</button></form>
+      <div class="agent-browser-alert"><button type="button" id="enable-agent-notifications">브라우저 알림 켜기</button><small id="agent-notification-status">이 페이지가 열려 있는 동안 새 알림을 알려드립니다.</small></div>
+      <p id="agent-live-update" class="agent-live-update" role="status" hidden></p>
+    </section>
     {% endif %}
     <div class="purchase-stats">
       <article><span>선발 기준가 합계</span><strong>{{ "{:,}".format(result.total_price) }} <small>BP</small></strong><p>가격 확인 {{ result.priced_count }}명</p></article>
-      <article><span>지금 검토</span><strong>{{ result.buy_count }} <small>명</small></strong><p>최근 하락 · 낮은 가격대</p></article>
-      <article><span>1~3일 관망</span><strong>{{ result.wait_count }} <small>명</small></strong><p>최근 상승 · 높은 가격대</p></article>
+      <article><span>가격 기준 지금 검토</span><strong>{{ result.buy_count }} <small>명</small></strong><p>최근 하락 · 낮은 가격대</p></article>
+      <article><span>가격 기준 1~3일 관망</span><strong>{{ result.wait_count }} <small>명</small></strong><p>최근 상승 · 높은 가격대</p></article>
     </div>
     <section class="purchase-list"><div class="purchase-list-title"><h2>선수별 구매 타이밍</h2><span>최근 가격 흐름 기준</span></div>
       {% for card in result.cards %}
       <article class="purchase-row">
         <span class="purchase-role">{{ card.role|upper }}</span>
-        <div class="purchase-player"><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강</span></div>
+        <div class="purchase-player"><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강</span>{% if agent_token %}<label class="agent-owned"><input type="checkbox" name="held" value="{{ card.spid }}:{{ card.strong }}" form="agent-preferences"{% if card.held %} checked{% endif %}> 이미 보유 중</label>{% endif %}</div>
         <div class="purchase-price"><strong>{% if card.price %}{{ "{:,}".format(card.price) }} BP{% else %}가격 없음{% endif %}</strong><span>{% if card.change_pct is not none %}최근 {{ "%+.1f"|format(card.change_pct) }}%{% else %}비교 불가{% endif %}</span></div>
-        <div class="purchase-decision"><b class="decision-{{ 'buy' if card.verdict == '지금 검토' else 'wait' if card.verdict == '1~3일 관망' else 'hold' }}">{{ card.verdict }}</b><span>{{ card.reason }}</span>{% if agent_token and card.evidence %}<div class="agent-evidence">관련 근거{% for item in card.evidence %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.type }} · {{ item.label }}</a>{% endfor %}</div>{% endif %}</div>
+        <div class="purchase-decision">{% if agent_token %}<b class="agent-recommendation">{{ card.recommendation or card.verdict }}</b><span>{{ card.recommendation_reason or card.reason }}</span><small>가격 판단: {{ card.verdict }} · {{ card.reason }}</small>{% else %}<b class="decision-{{ 'buy' if card.verdict == '지금 검토' else 'wait' if card.verdict == '1~3일 관망' else 'hold' }}">{{ card.verdict }}</b><span>{{ card.reason }}</span>{% endif %}{% if agent_token and card.evidence %}<div class="agent-evidence">최근 관련 자료{% for item in card.evidence %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.type }}{% if item.direction == 'up' %} · 상승 의견{% elif item.direction == 'down' %} · 하락 의견{% endif %} · {{ item.scope or '선수명 일치' }} · {{ item.label }}</a>{% endfor %}</div>{% endif %}</div>
       </article>
       {% endfor %}
     </section>
-    <p class="purchase-note">넥슨 공개 피드의 현재가와 공식 데이터센터 시세 그래프를 조회합니다. 관련 소식은 선수명이 일치하는 최근 자료만 표시합니다. 알림은 이 계획 화면에서 확인할 수 있습니다. 다음 확인 시각에 자동 점검하려면 서버에서 점검 작업을 실행해야 합니다. ‘1~3일 관망’은 가격 예측이나 구매 보장이 아닙니다.</p>
+    <p class="purchase-note">넥슨 공개 피드의 현재가와 공식 데이터센터 시세 그래프를 조회합니다. 최근 7일간 선수명이 일치하는 공지·발언만 연결하며, 공식 공지의 시세 방향은 자동으로 단정하지 않습니다. 사이트 안 알림은 계획 화면에 남고 브라우저 알림은 이 페이지가 열려 있을 때만 동작합니다. 페이지를 닫아도 자동 점검하려면 서버 예약 작업이 필요합니다. 구매·매도 판단은 실제 매물을 확인한 뒤 결정하세요.</p>
     {% else %}
     <section class="purchase-guide"><div><span>HOW TO</span><h2>피드 ID는 어디서 찾나요?</h2><ol><li>넥슨 스쿼드메이커에서 선발 11명을 구성합니다.</li><li>피드 공유를 선택하고 스쿼드를 저장합니다.</li><li>저장 완료 화면의 ID를 복사해 위에 입력합니다.</li></ol><a href="https://fconline.nexon.com/SquadMaker" target="_blank" rel="noopener noreferrer">넥슨 스쿼드메이커 열기</a></div><div class="guide-visual"><span>01 / GOAL</span><strong>목표 설정 → 자료 확인<br>→ 구매 판단 → 재점검</strong><div>선수별 시세 · 관련 소식 · 계획 화면 알림</div></div></section>
     {% endif %}
   </main>
 </div>
 </div>
+{% if agent_token %}
+<script>
+(() => {
+  const token = {{ agent_token|tojson }};
+  const key = 'fc-insight-agent-seen-' + token;
+  const existing = {{ result.alert_events|default([])|tojson }};
+  const seen = new Set(JSON.parse(localStorage.getItem(key) || '[]'));
+  if (!localStorage.getItem(key)) {
+    existing.forEach(event => seen.add(event.id));
+    localStorage.setItem(key, JSON.stringify([...seen].slice(-30)));
+  }
+  const status = document.getElementById('agent-notification-status');
+  let lastRefreshAttempt = 0;
+  document.getElementById('enable-agent-notifications').addEventListener('click', async () => {
+    if (!('Notification' in window)) { status.textContent = '이 브라우저에서는 알림을 지원하지 않습니다.'; return; }
+    const permission = await Notification.requestPermission();
+    status.textContent = permission === 'granted' ? '브라우저 알림이 켜졌습니다. 페이지를 열어 두세요.' : '브라우저 알림 권한이 허용되지 않았습니다.';
+  });
+  async function poll() {
+    try {
+      const base = '/datacenter/squad-purchase/agent/' + token;
+      let response = await fetch(base + '/status', {cache: 'no-store'});
+      if (!response.ok) return;
+      let data = await response.json();
+      let didRefresh = false;
+      if (data.due && Date.now() - lastRefreshAttempt > 3600000) {
+        lastRefreshAttempt = Date.now();
+        const refreshed = await fetch(base + '/refresh', {method: 'POST'});
+        didRefresh = refreshed.ok;
+        response = await fetch(base + '/status', {cache: 'no-store'});
+        if (!response.ok) return;
+        data = await response.json();
+      }
+      const fresh = data.events.filter(event => !seen.has(event.id));
+      fresh.forEach(event => {
+        seen.add(event.id);
+        if ('Notification' in window && Notification.permission === 'granted') new Notification('FC Insight 시세 알림', {body: event.message});
+      });
+      if (fresh.length) localStorage.setItem(key, JSON.stringify([...seen].slice(-30)));
+      if (fresh.length || didRefresh) {
+        const live = document.getElementById('agent-live-update');
+        live.textContent = fresh.map(event => event.message).join(' / ') + (didRefresh ? ' 최신 선수별 결과는 페이지를 새로고침해 확인하세요.' : '');
+        live.hidden = false;
+      }
+    } catch (_) { /* 다음 점검에서 다시 시도합니다. */ }
+  }
+  poll();
+  setInterval(poll, 60000);
+})();
+</script>
+{% endif %}
 </body>
 </html>
