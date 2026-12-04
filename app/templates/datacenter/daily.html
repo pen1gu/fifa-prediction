@@ -2,19 +2,22 @@
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=1200">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>데일리 | 데이터센터</title>
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
-<body class="dc-body">
+<body class="dc-body daily-page">
 <div class="app-shell">
 {% include "datacenter/nav.html" %}
 <div class="app-main">
 <header class="dc-header">
-    <h1>데일리 · {{ title }}</h1>
+    <div class="dc-eyebrow">FC INSIGHT / DAILY REPORT</div>
+    <h1>오늘의 FC 온라인 <span>데이터</span></h1>
+    <p>스쿼드, 경기, 거래와 랭킹 흐름을 날짜별로 확인하세요.</p>
 </header>
 
 <main class="dc-detail">
+    <div class="daily-intro"><div><strong>{{ title }}</strong><span>선택한 데이터의 최신 수집 결과</span></div><a href="/datacenter/squad-purchase">내 스쿼드 구매 점검</a></div>
     <div class="dc-tabs">
         {% for item in kinds %}
         <a class="dc-tab{% if item.current %} is-active{% endif %}" href="/datacenter/daily/{{ item.kind }}">{{ item.label }}</a>

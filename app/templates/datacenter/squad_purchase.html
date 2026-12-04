@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>스쿼드 구매 점검 | FC Insight</title>
+  <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+</head>
+<body class="dc-body">
+<div class="app-shell">
+{% include "datacenter/nav.html" %}
+<div class="app-main purchase-page">
+  <header class="dc-header purchase-hero">
+    <div class="dc-eyebrow">FC INSIGHT / SQUAD PURCHASE</div>
+    <h1>이 스쿼드,<br><span>언제 사는 게 좋을까?</span></h1>
+    <p>넥슨 스쿼드메이커 피드 ID로 선발 11명의 현재가와 최근 가격 흐름을 확인하세요.</p>
+    <form class="purchase-form" action="/datacenter/squad-purchase" method="get">
+      <label for="feed-id">스쿼드메이커 피드 ID</label>
+      <div><input id="feed-id" name="feedId" value="{{ feed_id }}" maxlength="32" pattern="[A-Za-z0-9]{8,32}" placeholder="예: 8BHPL9G8K70X8XR" autocomplete="off" required><button type="submit">스쿼드 점검</button></div>
+      <small>스쿼드메이커에서 피드 공유 → 저장 후 표시되는 ID를 입력하세요. 후보 선수는 제외합니다.</small>
+    </form>
+  </header>
+  <main class="purchase-content">
+    {% if error %}<div class="dc-error" role="alert">{{ error }}</div>{% endif %}
+    {% if result %}
+    <div class="purchase-heading"><div><div class="dc-eyebrow">SQUAD REPORT</div><h2>{{ result.name }}</h2><p>포메이션 {{ result.formation }} · 선발 {{ result.cards|length }}명</p></div><a href="/datacenter/squad-purchase">다른 스쿼드 조회</a></div>
+    <div class="purchase-stats">
+      <article><span>선발 기준가 합계</span><strong>{{ "{:,}".format(result.total_price) }} <small>BP</small></strong><p>가격 확인 {{ result.priced_count }}명</p></article>
+      <article><span>지금 검토</span><strong>{{ result.buy_count }} <small>명</small></strong><p>최근 하락 · 낮은 가격대</p></article>
+      <article><span>1~3일 관망</span><strong>{{ result.wait_count }} <small>명</small></strong><p>최근 상승 · 높은 가격대</p></article>
+    </div>
+    <section class="purchase-list"><div class="purchase-list-title"><h2>선수별 구매 타이밍</h2><span>최근 가격 흐름 기준</span></div>
+      {% for card in result.cards %}
+      <article class="purchase-row">
+        <span class="purchase-role">{{ card.role|upper }}</span>
+        <div class="purchase-player"><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강</span></div>
+        <div class="purchase-price"><strong>{% if card.price %}{{ "{:,}".format(card.price) }} BP{% else %}가격 없음{% endif %}</strong><span>{% if card.change_pct is not none %}최근 {{ "%+.1f"|format(card.change_pct) }}%{% else %}비교 불가{% endif %}</span></div>
+        <div class="purchase-decision"><b class="decision-{{ 'buy' if card.verdict == '지금 검토' else 'wait' if card.verdict == '1~3일 관망' else 'hold' }}">{{ card.verdict }}</b><span>{{ card.reason }}</span></div>
+      </article>
+      {% endfor %}
+    </section>
+    <p class="purchase-note">넥슨 공개 피드의 현재가와 공식 데이터센터 시세 그래프를 조회합니다. 가격 갱신 시각과 실제 매물은 다를 수 있으며, ‘1~3일 관망’은 미래 가격 예측이나 구매 보장이 아닙니다.</p>
+    {% else %}
+    <section class="purchase-guide"><div><span>HOW TO</span><h2>피드 ID는 어디서 찾나요?</h2><ol><li>넥슨 스쿼드메이커에서 선발 11명을 구성합니다.</li><li>피드 공유를 선택하고 스쿼드를 저장합니다.</li><li>저장 완료 화면의 ID를 복사해 위에 입력합니다.</li></ol><a href="https://fconline.nexon.com/SquadMaker" target="_blank" rel="noopener noreferrer">넥슨 스쿼드메이커 열기</a></div><div class="guide-visual"><span>01 / BUILD</span><strong>내 스쿼드의<br>구매 타이밍을<br>한눈에.</strong><div>11명의 현재가 · 최근 흐름 · 점검 결과</div></div></section>
+    {% endif %}
+  </main>
+</div>
+</div>
+</body>
+</html>

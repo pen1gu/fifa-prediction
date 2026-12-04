@@ -58,6 +58,7 @@ from app.gemini_client import GeminiConfigError, GeminiRequestError
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
 from app.snapshots import format_kst
+from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -554,6 +555,18 @@ def datacenter_talk(request: Request):
             next_run_at=next_run_at,
         ),
     )
+
+
+@router.get("/datacenter/squad-purchase", response_class=HTMLResponse)
+def datacenter_squad_purchase(request: Request, feed_id: str = Query(default="", alias="feedId")):
+    context = _view("squad_purchase", feed_id=feed_id, result=None, error=None)
+    if feed_id:
+        try:
+            context["feed_id"] = parse_feed_id(feed_id)
+            context["result"] = analyze_squad(fetch_squad(context["feed_id"]))
+        except SquadPurchaseError as exc:
+            context["error"] = str(exc)
+    return _page(request, "datacenter/squad_purchase.html", context)
 
 
 @router.get("/datacenter/daily/{kind}", response_class=HTMLResponse)
