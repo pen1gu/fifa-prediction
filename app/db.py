@@ -14,6 +14,7 @@ from sqlalchemy import (
     Engine,
     Identity,
     Integer,
+    JSON,
     Numeric,
     Text,
     UniqueConstraint,
@@ -35,6 +36,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from app.price_signal import PriceAlertKey, judge_price_move, price_alert_key, should_open_price_alert
 
 DEFAULT_DATABASE_URL = "postgresql://localhost:5432/fifa_prediction"
+_JSON_TYPE = JSONB().with_variant(JSON(), "sqlite")
 
 _engine_lock = threading.Lock()
 _engine: Engine | None = None
@@ -54,7 +56,7 @@ class Player(Base):
     strong: Mapped[int] = mapped_column(Integer, primary_key=True)
     price: Mapped[Decimal | None] = mapped_column(Numeric)
     photo_url: Mapped[str | None] = mapped_column(Text)
-    card_meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    card_meta: Mapped[dict | None] = mapped_column(_JSON_TYPE, nullable=True)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -81,8 +83,8 @@ class Notice(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     body: Mapped[str] = mapped_column(Text, nullable=False)
-    images: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    interpretation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    images: Mapped[list | None] = mapped_column(_JSON_TYPE, nullable=True)
+    interpretation: Mapped[dict | None] = mapped_column(_JSON_TYPE, nullable=True)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -141,7 +143,7 @@ class DailySnapshot(Base):
 
     kind: Mapped[str] = mapped_column(Text, primary_key=True)
     snapshot_date: Mapped[date] = mapped_column(Date, primary_key=True)
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict] = mapped_column(_JSON_TYPE, nullable=False)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -154,7 +156,7 @@ class PriceWatch(Base):
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_current_text: Mapped[str | None] = mapped_column(Text)
-    image_urls: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    image_urls: Mapped[list | None] = mapped_column(_JSON_TYPE, nullable=True)
 
 
 class PricePoint(Base):
@@ -212,7 +214,7 @@ class Forecast(Base):
     strong: Mapped[int] = mapped_column(Integer, nullable=False)
     signal: Mapped[str] = mapped_column(Text, nullable=False)
     score: Mapped[Decimal | None] = mapped_column(Numeric)
-    factors: Mapped[list] = mapped_column(JSONB, nullable=False)
+    factors: Mapped[list] = mapped_column(_JSON_TYPE, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -1459,6 +1461,8 @@ def _tuple_to_player_row(row: tuple) -> PlayerRow:
 
 def _ensure_schema(engine: Engine) -> None:
     Base.metadata.create_all(engine)
+    if engine.dialect.name == "sqlite":
+        return
     with engine.begin() as connection:
         connection.execute(
             text("ALTER TABLE players ADD COLUMN IF NOT EXISTS card_meta JSONB")
