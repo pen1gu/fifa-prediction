@@ -13,7 +13,7 @@ _URL_PASSWORD = re.compile(r"(://[^:\s]+):([^@\s]+)@")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="PostgreSQL 데이터를 테이블별 JSON 시드로 내보낸다.")
+    parser = argparse.ArgumentParser(description="데이터베이스 데이터를 테이블별 JSON 시드로 내보낸다.")
     parser.add_argument("--out", type=Path, default=_DEFAULT_DIRECTORY, help="시드 JSON을 쓸 디렉터리. 기본은 data/seed.")
     args = parser.parse_args()
     try:

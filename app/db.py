@@ -12,8 +12,8 @@ from sqlalchemy import (
     Date,
     DateTime,
     Engine,
-    Identity,
     Integer,
+    JSON,
     Numeric,
     Text,
     UniqueConstraint,
@@ -22,19 +22,18 @@ from sqlalchemy import (
     case,
     create_engine,
     func,
+    insert,
     nulls_last,
     select,
     text,
     tuple_,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from app.price_signal import PriceAlertKey, judge_price_move, price_alert_key, should_open_price_alert
 
-DEFAULT_DATABASE_URL = "postgresql://localhost:5432/fifa_prediction"
+DEFAULT_DATABASE_URL = "sqlite:///data/app.sqlite3"
 
 _engine_lock = threading.Lock()
 _engine: Engine | None = None
@@ -54,7 +53,7 @@ class Player(Base):
     strong: Mapped[int] = mapped_column(Integer, primary_key=True)
     price: Mapped[Decimal | None] = mapped_column(Numeric)
     photo_url: Mapped[str | None] = mapped_column(Text)
-    card_meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    card_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -81,8 +80,8 @@ class Notice(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     body: Mapped[str] = mapped_column(Text, nullable=False)
-    images: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    interpretation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    images: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    interpretation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -141,7 +140,7 @@ class DailySnapshot(Base):
 
     kind: Mapped[str] = mapped_column(Text, primary_key=True)
     snapshot_date: Mapped[date] = mapped_column(Date, primary_key=True)
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -154,7 +153,7 @@ class PriceWatch(Base):
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_current_text: Mapped[str | None] = mapped_column(Text)
-    image_urls: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    image_urls: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class PricePoint(Base):
@@ -193,7 +192,7 @@ class PriceAlert(Base):
         ),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     spid: Mapped[int] = mapped_column(BigInteger, nullable=False)
     strong: Mapped[int] = mapped_column(Integer, nullable=False)
     direction: Mapped[str] = mapped_column(Text, nullable=False)
@@ -207,19 +206,19 @@ class PriceAlert(Base):
 class Forecast(Base):
     __tablename__ = "forecasts"
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     spid: Mapped[int] = mapped_column(BigInteger, nullable=False)
     strong: Mapped[int] = mapped_column(Integer, nullable=False)
     signal: Mapped[str] = mapped_column(Text, nullable=False)
     score: Mapped[Decimal | None] = mapped_column(Numeric)
-    factors: Mapped[list] = mapped_column(JSONB, nullable=False)
+    factors: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class AppUser(Base):
     __tablename__ = "app_users"
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     subscribed: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
@@ -297,11 +296,11 @@ def list_players(
         Player.crawled_at,
     ).where(Player.strong == strong)
     if name != "":
-        listed = listed.where(Player.name.ilike(f"%{name}%"))
+        listed = listed.where(Player.name.like(f"%{name}%"))
     
     count_query = select(func.count()).select_from(Player).where(Player.strong == strong)
     if name != "":
-        count_query = count_query.where(Player.name.ilike(f"%{name}%"))
+        count_query = count_query.where(Player.name.like(f"%{name}%"))
     
     listed = listed.order_by(*_order_by(sort, order)).limit(limit).offset(offset)
     with Session(engine) as session:
@@ -325,11 +324,11 @@ def list_datacenter_players(name: str, limit: int = 100, offset: int = 0) -> tup
         Player.crawled_at,
     )
     if name != "":
-        listed = listed.where(Player.name.ilike(f"%{name}%"))
+        listed = listed.where(Player.name.like(f"%{name}%"))
     
     count_query = select(func.count(func.distinct(Player.spid)))
     if name != "":
-        count_query = count_query.where(Player.name.ilike(f"%{name}%"))
+        count_query = count_query.where(Player.name.like(f"%{name}%"))
     
     listed = listed.order_by(Player.spid.asc(), Player.strong.asc()).limit(limit).offset(offset)
     with Session(engine) as session:
@@ -566,7 +565,7 @@ def search_cards(name: str) -> tuple[list[CardRow], int]:
         stmt = (
             select(Card, Season.class_name, Season.season_img)
             .outerjoin(Season, Season.season_id == Card.season_id)
-            .where(Card.name.ilike(f"%{name}%"))
+            .where(Card.name.like(f"%{name}%"))
             .order_by(Card.name.asc(), Card.spid.asc())
         )
         found = session.execute(stmt).all()
@@ -1003,26 +1002,16 @@ def insert_forecast(
 ) -> None:
     engine = _current_engine()
     _ensure_schema(engine)
-    statement = insert(Forecast).values(
-        spid=bindparam("spid", type_=Forecast.spid.type),
-        strong=bindparam("strong", type_=Forecast.strong.type),
-        signal=bindparam("signal", type_=Forecast.signal.type),
-        score=bindparam("score", type_=Forecast.score.type),
-        factors=bindparam("factors", type_=Forecast.factors.type),
-        created_at=bindparam("created_at", type_=Forecast.created_at.type),
-    )
     with Session(engine) as session:
-        session.execute(
-            statement,
-            {
-                "spid": spid,
-                "strong": strong,
-                "signal": signal,
-                "score": score,
-                "factors": factors,
-                "created_at": created_at,
-            },
+        forecast = Forecast(
+            spid=spid,
+            strong=strong,
+            signal=signal,
+            score=score,
+            factors=factors,
+            created_at=created_at,
         )
+        session.add(forecast)
         session.commit()
 
 
@@ -1206,11 +1195,12 @@ def list_price_judgments_for(spid: int, strong: int) -> list[PriceJudgmentRow]:
 
 
 def ensure_app_user(user_id: int) -> None:
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
     if user_id < 1:
         raise ValueError("user_id는 1 이상이어야 합니다.")
     engine = _current_engine()
     _ensure_schema(engine)
-    statement = insert(AppUser).values(
+    statement = sqlite_insert(AppUser).values(
         id=bindparam("id", type_=AppUser.id.type),
         subscribed=bindparam("subscribed", type_=AppUser.subscribed.type),
     ).on_conflict_do_nothing(index_elements=[AppUser.id])
@@ -1330,6 +1320,12 @@ def _current_engine() -> Engine:
 
 
 def _sqlalchemy_url(url: str) -> str:
+    if url.startswith("sqlite:///"):
+        url_path = Path(url[10:])
+        if not url_path.is_absolute():
+            url_path = Path(__file__).resolve().parents[1] / url_path
+        url_path.parent.mkdir(parents=True, exist_ok=True)
+        return f"sqlite:///{url_path}"
     if url.startswith("postgresql+psycopg://"):
         return url
     for prefix in ("postgresql://", "postgres://"):
@@ -1339,7 +1335,8 @@ def _sqlalchemy_url(url: str) -> str:
 
 
 def _upsert_statement():
-    insert_stmt = insert(Player).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(Player).values(
         spid=bindparam("spid", type_=Player.spid.type),
         name=bindparam("name", type_=Player.name.type),
         season=bindparam("season", type_=Player.season.type),
@@ -1459,17 +1456,6 @@ def _tuple_to_player_row(row: tuple) -> PlayerRow:
 
 def _ensure_schema(engine: Engine) -> None:
     Base.metadata.create_all(engine)
-    with engine.begin() as connection:
-        connection.execute(
-            text("ALTER TABLE players ADD COLUMN IF NOT EXISTS card_meta JSONB")
-        )
-        connection.execute(text("ALTER TABLE notices ADD COLUMN IF NOT EXISTS images JSONB"))
-        connection.execute(
-            text("ALTER TABLE notices ADD COLUMN IF NOT EXISTS interpretation JSONB")
-        )
-        connection.execute(
-            text("ALTER TABLE price_watches ADD COLUMN IF NOT EXISTS image_urls JSONB")
-        )
 
 
 def _stored_urls(value: object) -> tuple[str, ...]:
@@ -1528,7 +1514,8 @@ def _write_price_points(session: Session, statement, spid: int, strong: int, poi
 
 
 def _season_upsert():
-    insert_stmt = insert(Season).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(Season).values(
         season_id=bindparam("season_id", type_=Season.season_id.type),
         class_name=bindparam("class_name", type_=Season.class_name.type),
         season_img=bindparam("season_img", type_=Season.season_img.type),
@@ -1543,7 +1530,8 @@ def _season_upsert():
 
 
 def _card_upsert():
-    insert_stmt = insert(Card).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(Card).values(
         spid=bindparam("spid", type_=Card.spid.type),
         name=bindparam("name", type_=Card.name.type),
         season_id=bindparam("season_id", type_=Card.season_id.type),
@@ -1558,7 +1546,8 @@ def _card_upsert():
 
 
 def _notice_upsert():
-    insert_stmt = insert(Notice).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(Notice).values(
         source_url=bindparam("source_url", type_=Notice.source_url.type),
         title=bindparam("title", type_=Notice.title.type),
         posted_at=bindparam("posted_at", type_=Notice.posted_at.type),
@@ -1582,7 +1571,8 @@ def _notice_upsert():
 
 
 def _notice_schedule_upsert():
-    insert_stmt = insert(NoticeSchedule).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(NoticeSchedule).values(
         id=bindparam("id", type_=NoticeSchedule.id.type),
         next_run_at=bindparam("next_run_at", type_=NoticeSchedule.next_run_at.type),
         last_run_at=bindparam("last_run_at", type_=NoticeSchedule.last_run_at.type),
@@ -1597,7 +1587,8 @@ def _notice_schedule_upsert():
 
 
 def _talk_event_upsert():
-    insert_stmt = insert(TalkEvent).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(TalkEvent).values(
         event_key=bindparam("event_key", type_=TalkEvent.event_key.type),
         kind=bindparam("kind", type_=TalkEvent.kind.type),
         event_on=bindparam("event_on", type_=TalkEvent.event_on.type),
@@ -1630,7 +1621,8 @@ def _talk_event_upsert():
 
 
 def _talk_quote_upsert():
-    insert_stmt = insert(TalkQuote).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(TalkQuote).values(
         event_key=bindparam("event_key", type_=TalkQuote.event_key.type),
         video_id=bindparam("video_id", type_=TalkQuote.video_id.type),
         start_sec=bindparam("start_sec", type_=TalkQuote.start_sec.type),
@@ -1660,7 +1652,8 @@ def _talk_quote_upsert():
 
 
 def _talk_schedule_upsert():
-    insert_stmt = insert(TalkSchedule).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(TalkSchedule).values(
         id=bindparam("id", type_=TalkSchedule.id.type),
         next_run_at=bindparam("next_run_at", type_=TalkSchedule.next_run_at.type),
         last_run_at=bindparam("last_run_at", type_=TalkSchedule.last_run_at.type),
@@ -1675,7 +1668,8 @@ def _talk_schedule_upsert():
 
 
 def _daily_upsert():
-    insert_stmt = insert(DailySnapshot).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(DailySnapshot).values(
         kind=bindparam("kind", type_=DailySnapshot.kind.type),
         snapshot_date=bindparam("snapshot_date", type_=DailySnapshot.snapshot_date.type),
         payload=bindparam("payload", type_=DailySnapshot.payload.type),
@@ -1691,7 +1685,8 @@ def _daily_upsert():
 
 
 def _price_watch_upsert():
-    insert_stmt = insert(PriceWatch).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(PriceWatch).values(
         spid=bindparam("spid", type_=PriceWatch.spid.type),
         strong=bindparam("strong", type_=PriceWatch.strong.type),
         registered_at=bindparam("registered_at", type_=PriceWatch.registered_at.type),
@@ -1713,7 +1708,8 @@ def _price_watch_upsert():
 
 
 def _price_point_upsert():
-    insert_stmt = insert(PricePoint).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(PricePoint).values(
         spid=bindparam("spid", type_=PricePoint.spid.type),
         strong=bindparam("strong", type_=PricePoint.strong.type),
         label=bindparam("label", type_=PricePoint.label.type),
@@ -1794,10 +1790,9 @@ def _deliver_alert(session: Session, alert_id: int) -> None:
     user_ids = session.scalars(select(AppUser.id).where(AppUser.subscribed.is_(True))).all()
     if not user_ids:
         return
-    session.execute(
-        insert(AlertInbox),
-        [{"user_id": int(user_id), "alert_id": alert_id} for user_id in user_ids],
-    )
+    for user_id in user_ids:
+        inbox = AlertInbox(user_id=int(user_id), alert_id=alert_id)
+        session.add(inbox)
 
 
 def _optional_int(value: int | None) -> int | None:
@@ -1807,7 +1802,8 @@ def _optional_int(value: int | None) -> int | None:
 
 
 def _price_judgment_upsert():
-    insert_stmt = insert(PriceJudgment).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(PriceJudgment).values(
         spid=bindparam("spid", type_=PriceJudgment.spid.type),
         strong=bindparam("strong", type_=PriceJudgment.strong.type),
         label=bindparam("label", type_=PriceJudgment.label.type),
@@ -1832,7 +1828,8 @@ def _price_judgment_upsert():
 
 
 def _price_alert_insert():
-    insert_stmt = insert(PriceAlert).values(
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    insert_stmt = sqlite_insert(PriceAlert).values(
         spid=bindparam("spid", type_=PriceAlert.spid.type),
         strong=bindparam("strong", type_=PriceAlert.strong.type),
         direction=bindparam("direction", type_=PriceAlert.direction.type),

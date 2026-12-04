@@ -11,10 +11,10 @@ from sqlalchemy import (
     bindparam,
     create_engine,
     func,
+    insert,
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.db import Base, database_url
@@ -50,18 +50,35 @@ def load_seed(directory: Path) -> dict[str, int]:
         listed = ", ".join(str(path) for path in missing)
         raise SeedError(f"시드 파일이 없습니다: {listed}")
     tables = list(Base.metadata.sorted_tables)
-    payloads = {table.name: _read_json_rows(directory / f"{table.name}.json", table.name) for table in tables}
     engine = _seed_engine()
     try:
         Base.metadata.create_all(engine)
         counts: dict[str, int] = {}
         with Session(engine) as session:
             for table in tables:
-                rows = [_deserialize_row(table, item) for item in payloads[table.name]]
-                _upsert_chunks(session, table, rows)
-                session.commit()
-                _sync_identity_sequences(session, table)
-                counts[table.name] = len(rows)
+                file_path = directory / f"{table.name}.json"
+                file_size_mb = file_path.stat().st_size / 1024 / 1024
+                
+                # 큰 파일(>10MB)은 청크로 처리하여 메모리 절약
+                if file_size_mb > 10:
+                    total_count = 0
+                    for chunk in _read_json_rows_chunked(file_path, table.name, chunk_size=1000):
+                        rows = [_deserialize_row(table, item) for item in chunk]
+                        _upsert_chunks(session, table, rows)
+                        session.commit()
+                        total_count += len(chunk)
+                        del rows
+                    counts[table.name] = total_count
+                else:
+                    json_rows = _read_json_rows(file_path, table.name)
+                    rows = [_deserialize_row(table, item) for item in json_rows]
+                    _upsert_chunks(session, table, rows)
+                    session.commit()
+                    counts[table.name] = len(json_rows)
+                    del json_rows
+                    del rows
+                
+                _sync_identity_sequences(session, table, engine)
         return counts
     finally:
         engine.dispose()
@@ -138,6 +155,19 @@ def _read_json_rows(path: Path, table_name: str) -> list:
     return payload
 
 
+def _read_json_rows_chunked(path: Path, table_name: str, chunk_size: int = 1000):
+    """JSON 파일을 청크 단위로 읽어서 generator로 반환 (메모리 절약)"""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SeedError(f"{table_name} 시드 JSON을 읽지 못했습니다.") from exc
+    if not isinstance(payload, list):
+        raise SeedError(f"{table_name} 시드는 행 배열이어야 합니다.")
+    
+    for i in range(0, len(payload), chunk_size):
+        yield payload[i:i + chunk_size]
+
+
 def _write_json(path: Path, payload: list) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
@@ -146,16 +176,8 @@ def _write_json(path: Path, payload: list) -> None:
 
 
 def _seed_engine() -> Engine:
-    return create_engine(_driver_url(database_url()))
-
-
-def _driver_url(url: str) -> str:
-    if url.startswith("postgresql+psycopg://"):
-        return url
-    for prefix in ("postgresql://", "postgres://"):
-        if url.startswith(prefix):
-            return "postgresql+psycopg://" + url[len(prefix) :]
-    return url
+    from app.db import _sqlalchemy_url
+    return create_engine(_sqlalchemy_url(database_url()))
 
 
 def _upsert_chunks(session: Session, table, rows: list[dict[str, object]]) -> None:
@@ -167,30 +189,36 @@ def _upsert_chunks(session: Session, table, rows: list[dict[str, object]]) -> No
 
 
 def _upsert_statement(table):
-    statement = insert(table).values(
-        **{column.name: bindparam(column.name, type_=column.type) for column in table.columns}
-    )
+    from sqlalchemy.dialects import sqlite
+    
     primary_key = {column.name for column in table.primary_key.columns}
     mutable = [column for column in table.columns if column.name not in primary_key]
+    
+    sqlite_stmt = sqlite.insert(table).values(
+        **{column.name: bindparam(column.name, type_=column.type) for column in table.columns}
+    )
+    
     if not mutable:
-        return statement.on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
-    return statement.on_conflict_do_update(
+        return sqlite_stmt.on_conflict_do_nothing(index_elements=list(table.primary_key.columns))
+    
+    return sqlite_stmt.on_conflict_do_update(
         index_elements=list(table.primary_key.columns),
-        set_={column.name: statement.excluded[column.name] for column in mutable},
+        set_={column.name: sqlite_stmt.excluded[column.name] for column in mutable},
     )
 
 
-def _sync_identity_sequences(session: Session, table) -> None:
-    for column in table.columns:
-        if column.identity is None:
-            continue
-        max_id = session.scalar(select(func.max(column)))
-        if max_id is None:
-            continue
-        session.execute(
-            text(
-                "SELECT setval(pg_get_serial_sequence(:table_name, :column_name)::regclass, :max_id)"
-            ),
-            {"table_name": table.name, "column_name": column.name, "max_id": int(max_id)},
-        )
-    session.commit()
+def _sync_identity_sequences(session: Session, table, engine: Engine) -> None:
+    if engine.dialect.name == "postgresql":
+        for column in table.columns:
+            if column.identity is None and not column.autoincrement:
+                continue
+            max_id = session.scalar(select(func.max(column)))
+            if max_id is None:
+                continue
+            session.execute(
+                text(
+                    "SELECT setval(pg_get_serial_sequence(:table_name, :column_name)::regclass, :max_id)"
+                ),
+                {"table_name": table.name, "column_name": column.name, "max_id": int(max_id)},
+            )
+        session.commit()
