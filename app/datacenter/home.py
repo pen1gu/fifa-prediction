@@ -68,6 +68,9 @@ def build_home(plan, watches: list, judgments: list, notices: list, token: str |
     cards.sort(key=lambda item: (ACTION_ORDER.get(item.get("recommendation"), 3), -abs(item.get("change_pct") or 0)))
     selected = []
     for card in cards[:5]:
+        reason = card.get("recommendation_reason") or card.get("reason") or "최근 가격과 관련 자료를 다시 확인해 주세요."
+        price_reason = card.get("reason") if card.get("recommendation_reason") and card.get("reason") != card.get("recommendation_reason") else None
+        evidence = next((item for item in card.get("evidence", []) if isinstance(item, dict)), None)
         selected.append({
             "name": card.get("name") or "선수",
             "season": card.get("season") or "-",
@@ -76,6 +79,9 @@ def build_home(plan, watches: list, judgments: list, notices: list, token: str |
             "change": _change(card.get("change_pct")),
             "trend": _trend(card.get("change_pct")),
             "recommendation": card.get("recommendation") or card.get("verdict") or "가격 확인",
+            "reason": reason,
+            "price_reason": price_reason,
+            "evidence": f"{evidence.get('type', '관련 자료')} · {evidence.get('label', '')}" if evidence else None,
             "held": bool(card.get("held")),
         })
     squad = None

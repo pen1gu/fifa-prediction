@@ -32,7 +32,7 @@ def test_home_shows_last_opened_plan_and_agent_action(monkeypatch):
         "name": "나의 팀", "formation": "4-3-3", "status": "재확인 예정", "summary": "선수 가격을 다시 확인합니다.",
         "total_price": 10_000_000_000, "budget_bp": 12_000_000_000, "budget_status": "예산 이내",
         "checked_at": "2026-12-04 12:00", "next_check_at": "2026-12-05 12:00", "recommended_buy_count": 1,
-        "cards": [{"name": "테스트 선수", "spid": 123, "season": "DC", "strong": 5, "change_pct": -8.0, "held": False, "recommendation": "구매 검토", "photo_url": None}],
+        "cards": [{"name": "테스트 선수", "spid": 123, "season": "DC", "strong": 5, "change_pct": -8.0, "held": False, "recommendation": "구매 검토", "recommendation_reason": "최근 가격이 낮은 구간입니다.", "reason": "최근 가격이 하락했습니다.", "photo_url": None}],
         "alerts": ["테스트 선수 가격을 확인하세요."],
     }
     plan = SimpleNamespace(report=report)
@@ -47,6 +47,8 @@ def test_home_shows_last_opened_plan_and_agent_action(monkeypatch):
     assert "나의 팀" in response.text
     assert "100" in response.text
     assert "구매 검토" in response.text
+    assert "판단 이유 보기" in response.text
+    assert "최근 가격이 낮은 구간입니다." in response.text
     assert f"/datacenter/squad-purchase/agent/{token}" in response.text
 
 
