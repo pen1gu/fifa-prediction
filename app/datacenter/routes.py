@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
 from app.datacenter.media import CHANNELS, CHANNEL_NAMES, player_photo, video_thumbnail
+from app.datacenter.home import build_home
 from app.datacenter.present import (
     card_only_detail_view,
     chart_price_points,
@@ -212,7 +213,6 @@ def _row_dict(row: PlayerRow) -> dict:
     }
 
 
-@router.get("/", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/datacenter/players", response_class=HTMLResponse)
 def datacenter_players_local(
     request: Request,
@@ -248,6 +248,24 @@ def datacenter_players_local(
             "detail_prefix": "/datacenter/players",
         },
     )
+
+
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+def datacenter_home(request: Request):
+    token = request.cookies.get("fc_insight_plan", "")
+    plan = None
+    try:
+        if len(token) == 32 and all(char in "0123456789abcdef" for char in token):
+            plan = get_squad_agent_plan(token)
+        watches = list_price_watches()
+        judgments = list_price_judgments()
+        notices = list_notices()
+        error = None
+    except SQLAlchemyError:
+        watches, judgments, notices = [], [], []
+        error = "시세 데이터를 불러오지 못했습니다. 잠시 후 다시 확인해 주세요."
+    context = _view("home", **build_home(plan, watches, judgments, notices, token if plan else None), error=error)
+    return _page(request, "datacenter/home.html", context)
 
 
 @router.get("/datacenter/players/{spid}", response_class=HTMLResponse)
@@ -603,7 +621,9 @@ def datacenter_squad_agent_report(request: Request, token: str):
     if plan is None:
         raise HTTPException(status_code=404, detail="구매 계획을 찾지 못했습니다.")
     context = _agent_context(plan, error=None)
-    return _page(request, "datacenter/squad_purchase.html", context)
+    response = _page(request, "datacenter/squad_purchase.html", context)
+    response.set_cookie("fc_insight_plan", token, max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax", secure=request.url.scheme == "https")
+    return response
 
 
 def _agent_context(plan, *, error: str | None):

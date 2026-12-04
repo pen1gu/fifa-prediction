@@ -60,4 +60,5 @@ def test_root_serves_local_datacenter():
     client = TestClient(app)
     response = client.get("/")
     assert response.status_code == 200
-    assert "player_list" in response.text or "적재된 선수가 없습니다" in response.text
+    assert "에이전트 브리핑" in response.text
+    assert "스쿼드 점검 시작" in response.text

@@ -96,6 +96,7 @@ def test_agent_plan_persists_and_refreshes(monkeypatch, tmp_path):
     request = Request({"type": "http", "method": "GET", "path": f"/datacenter/squad-purchase/agent/{token}", "headers": []})
     response = datacenter_squad_agent_report(request, token)
     assert "테스트 팀" in response.body.decode()
+    assert f"fc_insight_plan={token}" in response.headers["set-cookie"]
     status = datacenter_squad_agent_status(token)
     assert status["events"] == []
     assert status["due"] is False
