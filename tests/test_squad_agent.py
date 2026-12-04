@@ -41,6 +41,8 @@ def test_owned_player_alerts_on_selected_creator_down_opinion():
     report, _ = squad_agent.build_report(result, None, None, [], [quote], now=now, previous=previous)
     assert report["cards"][0]["held"] is True
     assert report["cards"][0]["recommendation"] == "보유 재검토"
+    assert report["cards"][0]["evidence"][0]["quote"] == "시세 하락 예상"
+    assert report["cards"][0]["evidence"][0]["speaker"] == "엠제이 TV"
     assert len(report["alert_events"]) == 2
     assert "엠제이 TV" in report["alerts"][0]
 

@@ -1,6 +1,7 @@
 """Data shown on the agent-first landing page."""
 
 from datetime import datetime
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from app.datacenter.present import chart_price_points, price_point_anchor
@@ -8,6 +9,7 @@ from app.squad_agent import format_eok
 
 KST = ZoneInfo("Asia/Seoul")
 ACTION_ORDER = {"보유 재검토": 0, "구매 검토": 1, "지금 검토": 1, "구매 관망": 2, "1~3일 관망": 2}
+SOURCE_HOSTS = {"fconline.nexon.com", "m.fconline.nexon.com", "youtube.com", "www.youtube.com", "youtu.be"}
 
 
 def _change(value) -> str:
@@ -28,6 +30,87 @@ def _price(value: int) -> tuple[str, str]:
     if value >= 10_000:
         return f"{value / 10_000:,.2f}".rstrip("0").rstrip("."), "만 BP"
     return f"{value:,}", "BP"
+
+
+def _short(value: object, limit: int = 78) -> str:
+    cleaned = " ".join(str(value or "").split())
+    return cleaned if len(cleaned) <= limit else cleaned[:limit].rstrip() + "…"
+
+
+def _price_story(card: dict) -> str:
+    change = card.get("change_pct")
+    if change is None:
+        movement = "비교할 가격 기록은 아직 부족해요."
+    elif change < 0:
+        movement = f"최근 관측 구간에서 가격이 {abs(change):.1f}% 내려왔어요."
+    elif change > 0:
+        movement = f"최근 관측 구간에서 가격이 {change:.1f}% 올랐어요."
+    else:
+        movement = "최근 관측 구간에서 가격 변화가 거의 없어요."
+    if card.get("verdict") == "지금 검토":
+        return movement + " 현재가는 관측 범위의 낮은 쪽이에요."
+    if card.get("verdict") == "1~3일 관망":
+        return movement + " 지금은 가격이 오르는 중이거나 관측 범위의 높은 쪽이에요."
+    return movement
+
+
+def _story(card: dict) -> str:
+    evidence = [item for item in (card.get("evidence") or []) if isinstance(item, dict)]
+    creator = next((item for item in evidence if item.get("type") == "유튜버 의견"), None)
+    notice = next((item for item in evidence if item.get("type") == "공식 공지"), None)
+    price = _price_story(card)
+    recommendation = card.get("recommendation") or card.get("verdict")
+    directions = {item.get("direction") for item in evidence if item.get("type") == "유튜버 의견" and item.get("direction") in {"up", "down"}}
+    if len(directions) > 1:
+        return f"유튜버들의 의견이 서로 달라요. {price} 한쪽 말만 따라가기보다 원문과 다음 가격을 함께 확인해요."
+    if creator:
+        speaker = _short(creator.get("speaker") or str(creator.get("label") or "유튜버").split(" · ")[0], 30)
+        quote = _short(creator.get("quote"), 65)
+        said = f"{speaker}가 “{quote}”라고 말했어요." if quote else f"{speaker}의 관련 발언이 확인됐어요."
+        if creator.get("direction") == "down":
+            action = "보유 중인 선수라면 매물과 거래량을 보고 보유 여부를 다시 점검해요." if card.get("held") else "지금 바로 사기보다 다음 점검까지 기다려봐요."
+        elif creator.get("direction") == "up" and recommendation == "구매 검토":
+            action = "상승 의견과 낮은 가격 구간이 겹쳐서, 실제 매물을 확인할 타이밍이에요."
+        elif creator.get("direction") == "up":
+            action = "상승 의견은 있지만 지금 가격이 싼지는 확인되지 않아 조금 더 지켜봐요."
+        else:
+            action = "발언의 방향은 분명하지 않으니 가격과 원문을 함께 확인해요."
+        return f"{said} {price} {action}"
+    if notice:
+        title = _short(notice.get("label"), 52)
+        if card.get("verdict") == "1~3일 관망":
+            return f"공식 공지 ‘{title}’에 이 선수의 이름이 나왔어요. {price} 공지 적용 대상과 시세 반응을 확인할 때까지 관망해요."
+        return f"공식 공지 ‘{title}’에 이 선수의 이름이 나왔어요. {price} 공지가 가격을 올릴지 내릴지는 아직 몰라요. 원문부터 확인해요."
+    if recommendation == "구매 검토":
+        return f"{price} 직접 관련된 새 발언이나 공지는 없지만, 지금 매물을 확인해볼 만해요."
+    if recommendation in {"구매 관망", "1~3일 관망", "가격 확인 후 관망"}:
+        return f"{price} 급하게 사기보다 다음 점검에서 가격이 안정되는지 봐요."
+    if card.get("held"):
+        return f"{price} 보유 중인 선수에 직접 연결된 새 소식은 아직 없어요."
+    return f"{price} 지금은 판단 근거가 부족해 다음 시세를 기다려요."
+
+
+def _sources(card: dict) -> list[dict]:
+    found = []
+    for item in card.get("evidence") or []:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        try:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+        except ValueError:
+            parsed = None
+        safe_url = url if parsed and parsed.scheme == "https" and parsed.hostname in SOURCE_HOSTS else None
+        if item.get("type") == "유튜버 의견":
+            speaker = _short(item.get("speaker") or str(item.get("label") or "유튜버").split(" · ")[0], 30)
+            quote = _short(item.get("quote"), 85)
+            label = f"{speaker}: “{quote}”" if quote else _short(item.get("label"), 90)
+        else:
+            label = _short(item.get("label"), 90)
+        found.append({"type": item.get("type") or "관련 자료", "label": label, "url": safe_url, "scope": item.get("scope") or ""})
+        if len(found) == 2:
+            break
+    return found
 
 
 def _chart(watch) -> dict | None:
@@ -68,9 +151,6 @@ def build_home(plan, watches: list, judgments: list, notices: list, token: str |
     cards.sort(key=lambda item: (ACTION_ORDER.get(item.get("recommendation"), 3), -abs(item.get("change_pct") or 0)))
     selected = []
     for card in cards[:5]:
-        reason = card.get("recommendation_reason") or card.get("reason") or "최근 가격과 관련 자료를 다시 확인해 주세요."
-        price_reason = card.get("reason") if card.get("recommendation_reason") and card.get("reason") != card.get("recommendation_reason") else None
-        evidence = next((item for item in card.get("evidence", []) if isinstance(item, dict)), None)
         selected.append({
             "name": card.get("name") or "선수",
             "season": card.get("season") or "-",
@@ -79,9 +159,8 @@ def build_home(plan, watches: list, judgments: list, notices: list, token: str |
             "change": _change(card.get("change_pct")),
             "trend": _trend(card.get("change_pct")),
             "recommendation": card.get("recommendation") or card.get("verdict") or "가격 확인",
-            "reason": reason,
-            "price_reason": price_reason,
-            "evidence": f"{evidence.get('type', '관련 자료')} · {evidence.get('label', '')}" if evidence else None,
+            "story": _story(card),
+            "sources": _sources(card),
             "held": bool(card.get("held")),
         })
     squad = None

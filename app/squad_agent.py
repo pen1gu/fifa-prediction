@@ -81,7 +81,7 @@ def _evidence(card, notices, quotes, now: datetime, creator_filter: str | None) 
         text = (quote.subject or "") + " " + (quote.quote or "")
         if name in text:
             scope = "선수·시즌 일치" if card.season and card.season in text else "선수명 일치 · 시즌 미확인"
-            found.append({"key": "video:" + quote.video_url + ":" + str(getattr(quote, "start_sec", 0)), "type": "유튜버 의견", "label": quote.channel_name + " · " + (quote.video_title or "영상"), "url": quote.video_url, "direction": quote.direction if quote.direction in {"up", "down"} else None, "scope": scope})
+            found.append({"key": "video:" + quote.video_url + ":" + str(getattr(quote, "start_sec", 0)), "type": "유튜버 의견", "label": quote.channel_name + " · " + (quote.video_title or "영상"), "speaker": quote.channel_name, "quote": " ".join((quote.quote or "").split())[:160], "url": quote.video_url, "direction": quote.direction if quote.direction in {"up", "down"} else None, "scope": scope})
             if len(found) == 3:
                 break
     return found
