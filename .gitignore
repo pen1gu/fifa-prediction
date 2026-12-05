@@ -1,6 +1,7 @@
 .cursor
 .env
 .venv
+.local/
 __pycache__/
 *.pyc
 data/app.sqlite3

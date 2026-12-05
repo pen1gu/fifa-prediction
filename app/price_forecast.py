@@ -24,6 +24,8 @@ from app.forecast_rules import (
 from app.gemini_client import classify_events
 
 _NOTICE_LOOKBACK = timedelta(days=7)
+_MATERIAL_LIMIT = 3000
+_QUOTE_SUMMARY_LIMIT = 80
 _PACK_TEXT_WINDOW = 48
 _PACK_SEASON_SCORE = Decimal("-12")
 _PACK_KEYWORDS = ("패키지", "선수팩")
@@ -66,7 +68,7 @@ _RULE_MEANINGS = {
 
 def build_prompt(context: dict) -> str:
     rule_lines = "\n".join(f"- {rule_id}: {_RULE_MEANINGS[rule_id]}" for rule_id in BASE_SCORES)
-    material = json.dumps(context, ensure_ascii=False)
+    material = json.dumps(_fit_material(context), ensure_ascii=False)
     return f"""너는 FC 온라인 선수 시세의 방향을 점수로 매기지 않는다. 공지, 이벤트, 유튜버 발언을 허용된 rule_id로만 분류한다. 점수를 계산하지 말고, 최종 신호를 정하지 마라. score와 signal은 출력하지 마라.
 
 분류 원칙:
@@ -78,7 +80,7 @@ def build_prompt(context: dict) -> str:
 - 선수, 시즌, 강화를 특정할 수 없으면 그 항목을 빼거나 relevance를 none으로 둬라.
 - 확인되지 않은 출처, 루머, 커뮤니티 글은 항목으로 만들지 마라. source_tier에 community와 unknown을 쓰지 마라.
 - 방향 없이 이름만 나온 단순 언급은 C-008이다.
-- 가격 숫자 자체로 규칙을 만들지 마라. price_history는 검증용 맥락이고 점수의 근거가 아니다.
+- 가격 숫자 자체로 규칙을 만들지 마라.
 - 팀컬러·비교 선수는 공지·발언과 맞을 때 N-007, N-008, C-006 근거로 쓸 수 있다.
 - 공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. 해석에 없는 규칙을 만들지 마라.
 - 시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), 과거 예측은 맥락이며 그 자체로 새 규칙을 만들지 마라.
@@ -128,7 +130,17 @@ def forecast_player(player: dict, strong: int, *, now: datetime | None = None) -
         return hold_forecast()
     classified = classify_events(
         build_prompt(
-            _context(player, strong, notices, quotes, talk_events, judgments, alerts, past_forecasts)
+            _context(
+                player,
+                strong,
+                notices,
+                quotes,
+                talk_events,
+                judgments,
+                alerts,
+                past_forecasts,
+                moment,
+            )
         )
     )
     result = score_events(classified, player_name=name, season=season, now=moment)
@@ -153,94 +165,300 @@ def _spid(player: dict) -> int | None:
     return value
 
 
-def _context(player: dict, strong: int, notices, quotes, talk_events, judgments, alerts, past_forecasts) -> dict:
+def _context(
+    player: dict,
+    strong: int,
+    notices,
+    quotes,
+    talk_events,
+    judgments,
+    alerts,
+    past_forecasts,
+    now: datetime | None,
+) -> dict:
     return {
-        "player": {
-            "name": _label(player, "name"),
-            "season": _label(player, "season"),
-            "strong": strong,
-            "profile": _plain(player.get("profile")),
-            "abilities": _plain(player.get("abilities")),
-            "summary": _plain(player.get("summary")),
-            "position_ovr": _plain(player.get("position_ovr")),
-            "bp_by_strong": _plain(player.get("bp_by_strong")),
-            "career": _plain(player.get("career")),
-            "ranker": _plain(player.get("ranker")),
-            "live": _plain(player.get("live")),
-            "team_colors": _plain(player.get("team_colors")),
-            "adaptations": _plain(player.get("adaptations")),
-            "compare": _plain(player.get("compare")),
-            "compare_spids": _plain(player.get("compare_spids")),
-            "total": _plain(player.get("total")),
-            "rating": _plain(player.get("rating")),
-        },
-        "price_history": {
-            "note": "검증용이다. 가격 숫자로 규칙을 만들지 마라.",
-            "current": _plain(player.get("price_current")),
-            "points": _plain(player.get("price_points")),
-        },
-        "notices": [
-            {
-                "title": row.title,
-                "body": row.body,
-                "posted_at": _plain(row.posted_at),
-                "interpretation": _plain(row.interpretation),
-            }
-            for row in notices
-        ],
-        "talk_quotes": [
-            {
-                "channel_name": row.channel_name,
-                "spoken_on": _plain(row.spoken_on),
-                "subject": row.subject,
-                "quote": row.quote,
-                "direction": row.direction,
-                "video_title": row.video_title,
-            }
-            for row in quotes
-        ],
-        "talk_events": [
-            {
-                "title": row.title,
-                "detail": row.detail,
-                "event_on": _plain(row.event_on),
-                "kind": row.kind,
-                "source_name": row.source_name,
-                "expected": row.expected,
-                "index_from": _plain(row.index_from),
-                "index_to": _plain(row.index_to),
-                "index_pct": _plain(row.index_pct),
-            }
-            for row in talk_events
-        ],
-        "price_judgments": [
-            {
-                "judged_at": _plain(row.judged_at),
-                "verdict": row.verdict,
-                "previous_value": row.previous_value,
-                "current_value": row.current_value,
-                "pct": _plain(row.pct),
-            }
-            for row in judgments
-        ],
-        "price_alerts": [
-            {
-                "direction": row.direction,
-                "label": row.label,
-                "created_at": _plain(row.created_at),
-            }
-            for row in alerts
-        ],
-        "past_forecasts": [
-            {
-                "signal": row.signal,
-                "score": _plain(row.score),
-                "factors": _plain(row.factors),
-                "created_at": _plain(row.created_at),
-            }
-            for row in past_forecasts
-        ],
+        "player": _player_material(player, strong),
+        "notices": [_notice_material(row) for row in notices],
+        "talk_quotes": [_quote_material(row) for row in _recent_quotes(quotes, now)],
+        "talk_events": [_event_material(row) for row in talk_events],
+        "price_judgments": [_judgment_material(row) for row in judgments],
+        "price_alerts": [_alert_material(row) for row in alerts],
+        "past_forecasts": [_forecast_material(row) for row in past_forecasts],
     }
+
+
+def _fit_material(context: dict) -> dict:
+    # 비교 시즌과 스탯만 앞에서 빼 자료 JSON을 3000자 이하로 맞춘다.
+    if _material_length(context) <= _MATERIAL_LIMIT:
+        return context
+    fitted = dict(context)
+    source = context.get("player")
+    player = dict(source) if isinstance(source, dict) else {}
+    fitted["player"] = player
+    raw_compare = player.get("compare")
+    raw_abilities = player.get("abilities")
+    compare = list(raw_compare) if isinstance(raw_compare, list) else []
+    abilities = dict(raw_abilities) if isinstance(raw_abilities, dict) else {}
+    player["compare"] = compare
+    player["abilities"] = abilities
+    while _material_length(fitted) > _MATERIAL_LIMIT:
+        if compare:
+            del compare[0]
+            continue
+        if abilities:
+            del abilities[next(iter(abilities))]
+            continue
+        break
+    if not compare:
+        player.pop("compare", None)
+    if not abilities:
+        player.pop("abilities", None)
+    return fitted
+
+
+def _material_length(context: dict) -> int:
+    return len(json.dumps(context, ensure_ascii=False))
+
+
+def _player_material(player: dict, strong: int) -> dict:
+    material: dict = {
+        "name": _label(player, "name"),
+        "season": _label(player, "season"),
+        "strong": strong,
+    }
+    ovr = _profile_ovr(player)
+    if ovr is not None:
+        material["ovr"] = ovr
+    abilities = _ability_numbers(player.get("abilities"))
+    if abilities:
+        material["abilities"] = abilities
+    positions = _position_numbers(player.get("position_ovr"))
+    if positions:
+        material["position_ovr"] = positions
+    colors = _team_color_names(player.get("team_colors"))
+    if colors:
+        material["team_colors"] = colors
+    seasons = _compare_seasons(player.get("compare"))
+    if seasons:
+        material["compare"] = seasons
+    return material
+
+
+def _profile_ovr(player: dict) -> int | None:
+    profile = player.get("profile")
+    if not isinstance(profile, dict):
+        return None
+    return _int_number(profile.get("ovr"))
+
+
+def _ability_numbers(value: object) -> dict[str, int]:
+    found: dict[str, int] = {}
+    _collect_ability_numbers(value, found)
+    return found
+
+
+def _collect_ability_numbers(value: object, found: dict[str, int]) -> None:
+    if isinstance(value, list):
+        for item in value:
+            _collect_ability_numbers(item, found)
+        return
+    if not isinstance(value, dict):
+        return
+    stats = value.get("stats")
+    if isinstance(stats, list):
+        for item in stats:
+            _collect_named_number(item, found)
+        return
+    if "name" in value and "value" in value:
+        _collect_named_number(value, found)
+        return
+    for key, item in value.items():
+        number = _int_number(item)
+        if isinstance(key, str) and number is not None:
+            _put_ability(found, key, number)
+            continue
+        _collect_ability_numbers(item, found)
+
+
+def _collect_named_number(item: object, found: dict[str, int]) -> None:
+    if not isinstance(item, dict):
+        return
+    name = item.get("name")
+    if not isinstance(name, str):
+        return
+    number = _int_number(item.get("value"))
+    if number is None:
+        return
+    _put_ability(found, name, number)
+
+
+def _put_ability(found: dict[str, int], name: str, number: int) -> None:
+    label = name.strip()
+    if label and label not in found:
+        found[label] = number
+
+
+def _position_numbers(value: object) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    rows = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        pos = item.get("pos")
+        if not isinstance(pos, str) or pos.strip() == "":
+            continue
+        ovr = _int_number(item.get("ovr"))
+        if ovr is None:
+            continue
+        rows.append({"pos": pos.strip(), "ovr": ovr})
+    return rows
+
+
+def _team_color_names(value: object) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in _iter_color_names(value):
+        if name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    return names
+
+
+def _iter_color_names(value: object):
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            yield text
+        return
+    if isinstance(value, list):
+        for item in value:
+            yield from _iter_color_names(item)
+        return
+    if not isinstance(value, dict):
+        return
+    name = value.get("name")
+    if isinstance(name, str) and name.strip():
+        yield name.strip()
+        return
+    for item in value.values():
+        yield from _iter_color_names(item)
+
+
+def _compare_seasons(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    seasons: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        code = _compare_season_code(item)
+        if code == "" or code in seen:
+            continue
+        seen.add(code)
+        seasons.append(code)
+    return seasons
+
+
+def _compare_season_code(item: object) -> str:
+    if isinstance(item, str):
+        raw = item
+    elif isinstance(item, dict):
+        raw = item.get("season")
+        if not isinstance(raw, str):
+            return ""
+    else:
+        return ""
+    return _season_code(raw).strip()
+
+
+def _notice_material(row) -> dict:
+    interpretation = getattr(row, "interpretation", None)
+    periods: list = []
+    items: list = []
+    if isinstance(interpretation, dict):
+        raw_periods = interpretation.get("periods")
+        raw_items = interpretation.get("items")
+        if isinstance(raw_periods, list):
+            periods = _plain(raw_periods)
+        if isinstance(raw_items, list):
+            items = _plain(raw_items)
+    return {
+        "title": row.title,
+        "posted_at": _plain(row.posted_at),
+        "interpretation": {"periods": periods, "items": items},
+    }
+
+
+def _quote_material(row) -> dict:
+    return {
+        "spoken_on": row.spoken_on.isoformat(),
+        "channel_name": row.channel_name,
+        "direction": row.direction,
+        "subject": row.subject,
+        "summary": _quote_summary(row.quote),
+    }
+
+
+def _quote_summary(quote: object) -> str:
+    if not isinstance(quote, str):
+        return ""
+    text = " ".join(quote.split())
+    if len(text) <= _QUOTE_SUMMARY_LIMIT:
+        return text
+    return text[:_QUOTE_SUMMARY_LIMIT] + "…"
+
+
+def _event_material(row) -> dict:
+    return {
+        "event_on": _plain(row.event_on),
+        "index_from": _plain(row.index_from),
+        "index_to": _plain(row.index_to),
+        "index_pct": _short_number(row.index_pct),
+        "title": row.title,
+    }
+
+
+def _judgment_material(row) -> dict:
+    return {
+        "judged_at": _plain(row.judged_at),
+        "verdict": row.verdict,
+        "previous_value": row.previous_value,
+        "current_value": row.current_value,
+        "pct": _short_number(row.pct),
+    }
+
+
+def _alert_material(row) -> dict:
+    return {
+        "created_at": _plain(row.created_at),
+        "direction": row.direction,
+        "label": row.label,
+    }
+
+
+def _forecast_material(row) -> dict:
+    return {
+        "created_at": _plain(row.created_at),
+        "signal": row.signal,
+        "score": _short_number(row.score),
+    }
+
+
+def _recent_quotes(quotes, now: datetime | None) -> list:
+    # UTC 날짜 기준 7일 전부터 그날까지. 시간대 없는 now는 발언을 넣지 않는다.
+    end = _absolute_utc(now)
+    if end is None:
+        return []
+    end_day = end.date()
+    begin_day = end_day - timedelta(days=_NOTICE_LOOKBACK.days)
+    recent = []
+    for row in quotes:
+        spoken = getattr(row, "spoken_on", None)
+        if type(spoken) is not date or not begin_day <= spoken <= end_day:
+            continue
+        recent.append(row)
+    return recent
 
 
 def _recent_notices(notices, now: datetime) -> list:
@@ -365,6 +583,42 @@ def _has_season_token(text: str, code: str) -> bool:
 
 def _season_token(code: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])")
+
+
+def _int_number(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+        return int(value.strip())
+    if isinstance(value, Decimal) and value == value.to_integral_value():
+        return int(value)
+    return None
+
+
+def _short_number(value: object) -> int | str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, Decimal):
+        text = format(value, "f")
+    elif isinstance(value, float):
+        text = format(value, "f")
+    elif isinstance(value, str):
+        text = value.strip()
+    else:
+        return None
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if text in {"", "-0"}:
+        return 0
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    if re.fullmatch(r"-?\d+\.\d+", text):
+        return text
+    return None
 
 
 def _plain(value):

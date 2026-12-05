@@ -20,7 +20,7 @@
         {% endif %}
         {{ player.name }}
     </h1>
-    <p>{% if player.crawled_at and player.crawled_at != '-' %}수집 {{ player.crawled_at }} · {% endif %}spid {{ player.spid }}</p>
+    {% if player.crawled_at and player.crawled_at != '-' %}<p>수집 {{ player.crawled_at }}</p>{% endif %}
 </header>
 
 {% if collect_strongs %}
@@ -135,6 +135,10 @@
     {% endif %}
 
     <section class="dc-panel dc-price" aria-label="시세">
+        <div class="dc-price-register">
+            <button type="button" id="watchButton" class="dc-forecast-button">시세 변동 등록</button>
+            <p id="watchStatus" class="dc-price-empty">{% if price_watch_registered %}이 강화는 시세 알림에 등록되어 있습니다.{% endif %}</p>
+        </div>
         {% if player.price_points %}
         {% if player.price_current %}
         <p class="dc-price-current">{{ player.price_current }}</p>
@@ -153,6 +157,31 @@
         {% else %}
         <p class="dc-price-empty">시세 미수집</p>
         {% endif %}
+        <script>
+            (function () {
+                var button = document.getElementById("watchButton");
+                var status = document.getElementById("watchStatus");
+                if (!button || !status) return;
+                button.addEventListener("click", function () {
+                    button.disabled = true;
+                    status.textContent = "시세 변동을 등록하는 중입니다.";
+                    fetch("/datacenter/players/{{ player.spid }}/watch?strong={{ strong }}", {method: "POST"})
+                        .then(function (response) {
+                            if (!response.ok) {
+                                return response.json().then(function (body) {
+                                    var detail = body && body.detail;
+                                    throw new Error(typeof detail === "string" ? detail : "시세 변동 등록에 실패했습니다.");
+                                });
+                            }
+                            status.textContent = "시세 알림에 등록했습니다. 시세 알림 페이지에서 볼 수 있습니다.";
+                        })
+                        .catch(function (error) {
+                            status.textContent = error && error.message ? error.message : "시세 변동 등록에 실패했습니다.";
+                            button.disabled = false;
+                        });
+                });
+            })();
+        </script>
     </section>
 
     {% if player.total %}
@@ -188,16 +217,24 @@
         <ul class="dc-name-list">
             {% for item in player.compare %}
             <li>
-                <a href="{{ detail_prefix }}/{{ item.spid }}?strong={{ strong }}">{{ item.spid }}{% if item.season %} · {{ item.season }}{% endif %}</a>
+                {% set season_code = item.season if item.season else '' %}
+                {% set badge = season_badge_url(none, season_code) if season_code else none %}
+                <a href="{{ detail_prefix }}/{{ item.spid }}?strong={{ strong }}">
+                    {% if badge %}
+                    <img src="{{ badge }}" alt="{{ season_code }}">
+                    {% else %}
+                    {{ season_code or "다른 시즌" }}
+                    {% endif %}
+                </a>
             </li>
             {% endfor %}
         </ul>
         {% endif %}
         {% if player.compare_spids %}
-        <h2>비교 spid</h2>
+        <h2>다른 시즌</h2>
         <ul class="dc-name-list">
             {% for spid in player.compare_spids %}
-            <li><a href="{{ detail_prefix }}/{{ spid }}?strong={{ strong }}">{{ spid }}</a></li>
+            <li><a href="{{ detail_prefix }}/{{ spid }}?strong={{ strong }}">다른 시즌</a></li>
             {% endfor %}
         </ul>
         {% endif %}

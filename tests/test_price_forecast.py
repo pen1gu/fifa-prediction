@@ -17,8 +17,9 @@ from app.db import (
     PlayerRow,
     PriceJudgmentRow,
     TalkEventRow,
+    TalkQuoteRow,
 )
-from app.forecast_rules import BASE_SCORES
+from app.forecast_rules import BASE_SCORES, hold_forecast
 from app.gemini_client import (
     GeminiConfigError,
     GeminiRequestError,
@@ -204,7 +205,7 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
                 previous_label="어제",
                 current_value=990222,
                 previous_value=880111,
-                pct=Decimal("3.5"),
+                pct=Decimal("3.50"),
                 judged_at=NOW,
             )
         ]
@@ -230,7 +231,7 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
         return [
             ForecastRow(
                 signal="과거신호표식",
-                score=Decimal("41.5"),
+                score=Decimal("41.5000"),
                 factors=[{"rule_id": "N-003", "evidence": "과거근거표식"}],
                 created_at=datetime(2026, 11, 10, 8, tzinfo=timezone.utc),
             )
@@ -247,13 +248,13 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
                 kind="supply",
                 event_on=date(2026, 11, 1),
                 title="지수이벤트표식",
-                detail="공급",
+                detail="이벤트의상세표식",
                 expected=False,
                 source_name="공식",
                 source_url=None,
                 index_from=date(2026, 10, 3),
                 index_to=date(2026, 11, 2),
-                index_pct=Decimal("7.25"),
+                index_pct=Decimal("3.6000000000"),
                 crawled_at=NOW,
             )
         ],
@@ -267,10 +268,28 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
             "name": "손흥민",
             "season": "23TOTY",
             "spid": SPID,
-            "team_colors": {"club": [{"name": "팀컬러표식"}]},
+            "profile": {"ovr": "119", "birth": "출생표식"},
+            "abilities": {
+                "RW": [
+                    {
+                        "label": "스피드",
+                        "stats": [
+                            {"name": "속력", "value": "101"},
+                            {"name": "가속력", "value": "102"},
+                        ],
+                    }
+                ],
+                "ST": [{"label": "스피드", "stats": [{"name": "속력", "value": "999"}]}],
+            },
+            "position_ovr": [{"pos": "ST", "ovr": "110"}, {"pos": "LW", "ovr": "-"}],
+            "team_colors": {
+                "club": [{"id": 7, "name": "팀컬러표식"}, {"id": 8, "name": "팀컬러표식"}],
+            },
             "adaptations": [{"position": "적응도표식"}],
-            "compare": [{"name": "비교선수표식"}],
+            "compare": [{"name": "비교선수표식", "season": "21TOTY"}, {"season": "21TOTY"}],
             "compare_spids": [811200201],
+            "summary": [{"label": "요약표식"}],
+            "career": "경력표식",
             "total": {"ovr": "합계표식"},
             "rating": "등급표식",
         },
@@ -285,28 +304,42 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
         "alerts": (SPID, 4),
         "forecasts": (SPID, 4, 5),
     }
-    assert "팀컬러표식" in prompt
-    assert "적응도표식" in prompt
-    assert "비교선수표식" in prompt
-    assert "811200201" in prompt
-    assert "합계표식" in prompt
-    assert "등급표식" in prompt
+    assert prompt.count("팀컬러표식") == 1
+    assert '"ovr": 119' in prompt
+    assert '"속력": 101' in prompt
+    assert '"가속력": 102' in prompt
+    assert '"pos": "ST"' in prompt
+    assert '"ovr": 110' in prompt
+    assert "21TOTY" in prompt
+    assert "999" not in prompt
+    assert "적응도표식" not in prompt
+    assert "비교선수표식" not in prompt
+    assert "811200201" not in prompt
+    assert "합계표식" not in prompt
+    assert "등급표식" not in prompt
+    assert "출생표식" not in prompt
+    assert "요약표식" not in prompt
+    assert "경력표식" not in prompt
     assert "판정표식" in prompt
     assert "880111" in prompt
     assert "990222" in prompt
     assert "3.5" in prompt
+    assert "3.50" not in prompt
     assert "2026-11-14T12:00:00+00:00" in prompt
     assert "알림방향표식" in prompt
     assert "알림라벨표식" in prompt
     assert "2026-11-13T09:30:00+00:00" in prompt
     assert "과거신호표식" in prompt
     assert "41.5" in prompt
-    assert "과거근거표식" in prompt
+    assert "41.5000" not in prompt
+    assert "과거근거표식" not in prompt
     assert "2026-11-10T08:00:00+00:00" in prompt
     assert "지수이벤트표식" in prompt
+    assert "이벤트의상세표식" not in prompt
     assert "2026-10-03" in prompt
     assert "2026-11-02" in prompt
-    assert "7.25" in prompt
+    assert "3.6" in prompt
+    assert "3.6000000000" not in prompt
     assert "팀컬러·비교 선수는 공지·발언과 맞을 때 N-007, N-008, C-006 근거로 쓸 수 있다." in prompt
     assert (
         "시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), "
@@ -567,24 +600,26 @@ def test_detail_html_forecast_fetch_is_only_inside_click(monkeypatch):
     _grades(monkeypatch, [_row()])
     client = TestClient(app)
 
-    for path in (f"/datacenter/players/{SPID}", f"/datacenter/cards/{SPID}"):
-        response = client.get(path)
-        html = response.text
-        assert response.status_code == 200
-        assert html.find('aria-label="시세"') < html.find('id="forecastButton"')
-        assert 'id="forecastResult" class="dc-forecast-result"></div>' in html
-        assert html.count("/forecast?strong=") == 1
-        start = html.find('id="forecastButton"')
-        click = html.find('addEventListener("click"', start)
-        fetch = html.find("/forecast?strong=", start)
-        assert start != -1 and click != -1 and fetch > click
-        tail = html[start:]
-        assert "DOMContentLoaded" not in tail
-        assert "setInterval" not in tail
-        assert "mouseover" not in tail
-        assert "판단 보류" not in html
-        assert "강한 상승" not in html
-        assert "약한 상승" not in html
+    response = client.get(f"/datacenter/players/{SPID}")
+    html = response.text
+    assert response.status_code == 200
+    assert html.find('aria-label="시세"') < html.find('id="forecastButton"')
+    assert 'id="forecastResult" class="dc-forecast-result"></div>' in html
+    assert html.count("/forecast?strong=") == 1
+    start = html.find('id="forecastButton"')
+    click = html.find('addEventListener("click"', start)
+    fetch = html.find("/forecast?strong=", start)
+    assert start != -1 and click != -1 and fetch > click
+    tail = html[start:]
+    assert "DOMContentLoaded" not in tail
+    assert "setInterval" not in tail
+    assert "mouseover" not in tail
+    assert "판단 보류" not in html
+    assert "강한 상승" not in html
+    assert "약한 상승" not in html
+    redirected = client.get(f"/datacenter/cards/{SPID}", follow_redirects=False)
+    assert redirected.status_code == 307
+    assert redirected.headers["location"] == f"/datacenter/players/{SPID}?strong=1"
 
 
 def _interpretation_body() -> dict:
@@ -722,9 +757,10 @@ def test_prompt_prefers_notice_interpretation_over_body(monkeypatch):
     forecast_player({"name": "손흥민", "season": "23TOTY", "spid": SPID}, 1, now=NOW)
 
     prompt = captured["prompt"]
-    assert "해석요약표식" in prompt
     assert "패키지표식" in prompt
-    assert "본문표식" in prompt
+    assert "2026-10-29" in prompt
+    assert "해석요약표식" not in prompt
+    assert "본문표식" not in prompt
     assert (
         "공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. "
         "해석에 없는 규칙을 만들지 마라."
@@ -916,3 +952,114 @@ def test_pack_season_factor_uses_only_the_latest_notice(monkeypatch):
     assert result.factors[0].incident_key == "pack-season"
     assert result.score == Decimal("-12")
     assert result.signal == "약한 하락"
+
+
+def _quote(
+    *,
+    event_key: str,
+    spoken_on: date | datetime | None,
+    quote: str,
+    channel_name: str,
+    video_title: str = "영상제목표식",
+) -> TalkQuoteRow:
+    return TalkQuoteRow(
+        event_key=event_key,
+        video_id=event_key,
+        start_sec=1,
+        direction="up",
+        channel_name=channel_name,
+        channel_code="mj",
+        spoken_on=spoken_on,
+        subject=f"{channel_name}주제",
+        quote=quote,
+        video_title=video_title,
+        video_url=f"https://example.com/{event_key}",
+        crawled_at=NOW,
+    )
+
+
+def test_prompt_keeps_quotes_spoken_within_seven_days(monkeypatch):
+    captured: dict = {}
+    long_quote = "시세\n상승 " + ("가" * 80)
+    collapsed = " ".join(long_quote.split())
+    summary = collapsed[:80] + "…"
+    quotes = [
+        _quote(event_key="six", spoken_on=date(2026, 11, 8), quote=long_quote, channel_name="엿새채널"),
+        _quote(event_key="seven", spoken_on=date(2026, 11, 7), quote="이레발언표식", channel_name="이레채널"),
+        _quote(event_key="today", spoken_on=date(2026, 11, 14), quote="당일발언표식", channel_name="당일채널"),
+        _quote(event_key="eight", spoken_on=date(2026, 11, 6), quote="여드레발언전문표식", channel_name="여드레채널"),
+        _quote(event_key="future", spoken_on=date(2026, 11, 15), quote="미래발언표식", channel_name="미래채널"),
+        _quote(event_key="blank", spoken_on=None, quote="날짜없음표식", channel_name="날짜없음채널"),
+        _quote(event_key="clock", spoken_on=NOW, quote="시각발언표식", channel_name="시각채널"),
+    ]
+
+    def capture(prompt):
+        captured["prompt"] = prompt
+        return []
+
+    monkeypatch.setattr("app.price_forecast.classify_events", capture)
+    monkeypatch.setattr("app.price_forecast.list_notices", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_talk_quotes", lambda: quotes)
+    monkeypatch.setattr("app.price_forecast.list_talk_events", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_price_judgments_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_price_alerts_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_forecasts", lambda spid, strong, limit=5: [])
+
+    forecast_player({"name": "손흥민", "season": "23TOTY", "spid": SPID}, 1, now=NOW)
+
+    prompt = captured["prompt"]
+    assert len(collapsed) > 80
+    assert summary in prompt
+    assert collapsed not in prompt
+    assert "가" * 80 not in prompt
+    assert "엿새채널" in prompt
+    assert "이레발언표식" in prompt
+    assert "당일발언표식" in prompt
+    assert "여드레발언전문표식" not in prompt
+    assert "미래발언표식" not in prompt
+    assert "날짜없음표식" not in prompt
+    assert "시각발언표식" not in prompt
+    assert "영상제목표식" not in prompt
+
+    monkeypatch.setattr("app.price_forecast.score_events", lambda *args, **kwargs: hold_forecast())
+    forecast_player(
+        {"name": "손흥민", "season": "23TOTY", "spid": SPID},
+        1,
+        now=datetime(2026, 11, 14, 12),
+    )
+
+    naive_prompt = captured["prompt"]
+    assert summary not in naive_prompt
+    assert "엿새채널" not in naive_prompt
+    assert "이레발언표식" not in naive_prompt
+    assert "당일발언표식" not in naive_prompt
+
+
+def test_prompt_material_stays_within_three_thousand_characters():
+    context = {
+        "player": {
+            "name": "손흥민",
+            "season": "21TOTY",
+            "strong": 13,
+            "abilities": {f"스탯{index:03d}": index for index in range(400)},
+            "compare": [f"시즌{index:03d}" for index in range(40)],
+        },
+        "notices": [],
+        "talk_quotes": [],
+        "talk_events": [],
+        "price_judgments": [],
+        "price_alerts": [],
+        "past_forecasts": [],
+    }
+
+    raw = json.dumps(context, ensure_ascii=False)
+    prompt = build_prompt(context)
+    material = prompt.split("자료:\n", 1)[1].strip()
+    parsed = json.loads(material)
+
+    assert len(raw) > 3000
+    assert len(material) <= 3000
+    assert "스탯000" in context["player"]["abilities"]
+    assert "스탯000" not in parsed["player"]["abilities"]
+    assert "스탯399" in parsed["player"]["abilities"]
+    assert "시즌000" not in material

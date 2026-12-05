@@ -101,11 +101,8 @@ def test_price_point_anchor_uses_last_run_when_crawled_at_differs():
 
 
 def test_watch_list_links_registered_players_without_judgments(monkeypatch):
-    def fail_judgments():
-        raise AssertionError("목록에서 판정을 조회하면 안 됩니다.")
-
     monkeypatch.setattr("app.datacenter.routes.list_price_watches", lambda: [_watch(1, "손흥민"), _watch(3, "이강인", photo=None)])
-    monkeypatch.setattr("app.datacenter.routes.list_price_judgments", fail_judgments)
+    monkeypatch.setattr("app.datacenter.routes.list_price_judgments", lambda: [])
 
     response = TestClient(app).get("/datacenter/watches")
 
@@ -121,7 +118,10 @@ def test_watch_list_links_registered_players_without_judgments(monkeypatch):
     assert BADGE in response.text
     assert NOT_FOUND in response.text
     assert ABILITY not in response.text
-    assert "판정 시각" not in response.text
+    assert "<span>판정</span>" in response.text
+    assert "<span>변동</span>" in response.text
+    assert "<span>판정 시각</span>" in response.text
+    assert response.text.count('<div class="td">-</div>') == 6
     assert "시세 포인트" not in response.text
     assert "다음 실행" not in response.text
     assert "마지막 실행" not in response.text
