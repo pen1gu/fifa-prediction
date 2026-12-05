@@ -1,8 +1,8 @@
 import logging
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -10,25 +10,21 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
+from app.crawler import MAX_STRONG, is_remote_image_url
 from app.datacenter.media import CHANNELS, CHANNEL_NAMES, player_photo, video_thumbnail
 from app.datacenter.home import build_home
 from app.datacenter.present import (
     card_only_detail_view,
     chart_price_points,
     choose_collected_player,
-    list_card_search_views,
-    list_collected_views,
+    list_card_page_views,
     player_detail_view,
-    player_view,
     price_point_anchor,
     row_with_chosen_detail,
     season_badge_url,
 )
 from app.db import (
-    AlertInboxRow,
     CardRow,
-    DailySnapshotRow,
     PlayerRow,
     PriceJudgmentRow,
     PriceWatchRow,
@@ -36,31 +32,25 @@ from app.db import (
     TalkQuoteRow,
     get_card,
     get_squad_agent_plan,
-    get_daily_snapshot,
     get_notice_schedule,
     get_price_watch,
     get_talk_schedule,
     insert_forecast,
-    latest_daily_snapshot,
-    list_daily_dates,
-    list_datacenter_players,
+    list_datacenter_cards,
     list_notices,
     list_player_grades,
     list_player_grades_for_spids,
-    list_price_alerts,
+    save_registered_price_watch,
     list_price_judgments,
     list_price_watches,
-    list_seasons,
     list_talk_events,
     list_talk_quotes,
-    list_user_alerts,
-    search_cards,
 )
 from app.forecast_rules import ForecastResult, decimal_text, hold_forecast
 from app.gemini_client import GeminiConfigError, GeminiRequestError
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
-from app.snapshots import format_kst
+from app.snapshots import PRICE_WATCH_INTERVAL, format_kst
 from app.squad_agent import format_eok, parse_goal, refresh_plan, set_plan_preferences, start_plan
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
@@ -70,59 +60,32 @@ templates = Jinja2Templates(
     directory=str(Path(__file__).resolve().parent.parent / "templates")
 )
 templates.env.filters["eok"] = format_eok
+templates.env.globals["season_badge_url"] = season_badge_url
 KST = ZoneInfo("Asia/Seoul")
 VIEW_MIN_STRONG = 1
-_USER_ID_MAX = 9223372036854775807
-_CARD_EMPTY = "적재된 카드가 없습니다. poetry run python scripts/load_card_meta.py"
-_SEASON_EMPTY = "적재된 시즌이 없습니다. poetry run python scripts/load_card_meta.py"
 _NOTICE_EMPTY = "수집된 공지가 없습니다. poetry run python scripts/load_notices.py"
 _TALK_EMPTY = "수집된 유튜버 발언이 없습니다. poetry run python scripts/load_talk.py"
-_DAILY_EMPTY = "수집된 스냅샷이 없습니다. poetry run python scripts/load_daily.py"
-_DAILY_DATE_EMPTY = "해당 날짜의 스냅샷이 없습니다."
-_DAILY_DATE_FORMAT = "날짜 형식은 YYYY-MM-DD 입니다."
-_WATCH_EMPTY = "등록된 시세가 없습니다. poetry run python scripts/register_price_watch.py --spid 864200104 --strong 1"
-_JUDGMENT_EMPTY = "저장된 시세 판정이 없습니다."
-_ALERT_USER = "user_id가 없거나 잘못되었습니다. /datacenter/alerts?user_id=1 형식으로 여세요."
-_ALERT_EMPTY = "받은 알림이 없습니다."
-_ALERT_STORE_EMPTY = "저장된 시세 알림이 없습니다."
-DAILY_LABELS = {
-    "dailysquad": "스쿼드",
-    "dailyrecord": "경기 데이터",
-    "dailytrade": "이적시장/강화",
-    "dailyrank": "구단주 랭킹",
-}
-
-
-def _sort_href(
-    base_path: str,
-    name: str,
-    strong: int,
-    column: str,
-    current_sort: str,
-    current_order: str,
-) -> str:
-    if current_sort == column:
-        next_order = "asc" if current_order == "desc" else "desc"
-    else:
-        next_order = "desc" if column == "price" else "asc"
-    query = urlencode(
-        {"name": name, "strong": strong, "sort": column, "order": next_order}
-    )
-    return f"{base_path}?{query}"
+_WATCH_EMPTY = "등록된 시세가 없습니다."
 
 
 def _load_local_players(name: str, strong: int, sort: str, order: str, limit: int, offset: int):
     try:
-        rows, total, filtered_count = list_datacenter_players(name.strip(), limit, offset)
+        cards, total, filtered_count = list_datacenter_cards(
+            name.strip(),
+            limit,
+            offset,
+            strong,
+            sort,
+            order,
+        )
+        grades = list_player_grades_for_spids([card.spid for card in cards])
     except SQLAlchemyError as exc:
         return [], 0, 0, f"PostgreSQL에 연결하지 못했습니다: {exc}"
-    picked = list_collected_views(
-        [_row_dict(row) for row in rows],
+    players = list_card_page_views(
+        [_card_dict(card) for card in cards],
+        [_row_dict(row) for row in grades],
         strong,
-        sort,
-        order,
     )
-    players = [player_view(row, active_strong=row["strong"]) for row in picked]
     return players, total, filtered_count, None
 
 
@@ -156,39 +119,8 @@ def _detail_context(
         "list_href": f"{list_path}?strong={strong}",
         "detail_prefix": list_path,
         "collect_strongs": collect_strongs,
+        "price_watch_registered": _price_watch_registered(player["spid"], strong),
     }
-
-
-def _cards_page(
-    request: Request,
-    *,
-    name: str,
-    strong: int,
-    sort: str,
-    order: str,
-    players: list[dict],
-    total: int,
-    message: str | None,
-    error: str | None,
-):
-    return _page(
-        request,
-        "datacenter/cards.html",
-        _view(
-            "cards",
-            name=name,
-            strong=strong,
-            sort=sort,
-            order=order,
-            players=players,
-            total=total,
-            result_count=len(players),
-            message=message,
-            error=error,
-            form_action="/datacenter/cards",
-            detail_prefix="/datacenter/cards",
-        ),
-    )
 
 
 def _card_dict(row: CardRow) -> dict:
@@ -276,11 +208,16 @@ def datacenter_player(
 ):
     try:
         grades, stored, choice = _load_player_choice(spid, strong)
+        if choice is None:
+            card = get_card(spid)
+            if card is None:
+                raise HTTPException(status_code=404, detail="선수를 찾을 수 없습니다.")
+            player = card_only_detail_view(_card_dict(card))
+        else:
+            player = _collected_player_view(stored, choice)
+        collect_strongs = strongs_needing_detail(grades)
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail="PostgreSQL에 연결하지 못했습니다.") from exc
-    if choice is None:
-        raise HTTPException(status_code=404, detail="선수를 찾을 수 없습니다.")
-    player = _collected_player_view(stored, choice)
     return templates.TemplateResponse(
         request,
         "datacenter/player.html",
@@ -289,9 +226,70 @@ def datacenter_player(
             strong,
             "players",
             "/datacenter/players",
-            strongs_needing_detail(grades),
+            collect_strongs,
         ),
     )
+
+
+def _price_watch_registered(spid: int, strong: int) -> bool:
+    try:
+        return get_price_watch(spid, strong) is not None
+    except SQLAlchemyError:
+        return False
+
+
+def _stored_watch_price(spid: int, strong: int) -> tuple[list[tuple[str, int]], str | None]:
+    grade = next((row for row in list_player_grades(spid) if row.strong == strong), None)
+    meta = grade.card_meta if grade is not None and isinstance(grade.card_meta, dict) else {}
+    detail = meta.get("detail") if isinstance(meta.get("detail"), dict) else {}
+    price = detail.get("price") if isinstance(detail.get("price"), dict) else {}
+    found: dict[str, int] = {}
+    for point in price.get("points") or []:
+        if not isinstance(point, dict):
+            continue
+        label = point.get("label")
+        value = point.get("value")
+        if not isinstance(label, str) or not label or isinstance(value, bool):
+            continue
+        try:
+            found[label] = int(value)
+        except (TypeError, ValueError):
+            continue
+    points = list(found.items())
+    current = price.get("current_text")
+    if isinstance(current, str) and current.strip():
+        return points, current.strip()
+    if points:
+        return points, f"{points[-1][1]:,}"
+    if grade is not None and grade.price is not None:
+        return points, f"{grade.price:,}"
+    return points, None
+
+
+@router.post("/datacenter/players/{spid}/watch")
+def datacenter_player_watch(
+    spid: int,
+    strong: int = Query(ge=VIEW_MIN_STRONG, le=MAX_STRONG),
+):
+    try:
+        if get_card(spid) is None and not list_player_grades(spid):
+            raise HTTPException(status_code=404, detail="선수를 찾을 수 없습니다.")
+        points, current = _stored_watch_price(spid, strong)
+        now = datetime.now(timezone.utc)
+        save_registered_price_watch(
+            spid=spid,
+            strong=strong,
+            registered_at=now,
+            next_run_at=now + PRICE_WATCH_INTERVAL,
+            last_run_at=now,
+            last_current_text=current,
+            points=points,
+            crawled_at=now,
+            image_urls=[],
+        )
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="PostgreSQL에 연결하지 못했습니다.") from exc
+    return {"ok": True, "href": f"/datacenter/watches/{spid}?strong={strong}"}
 
 
 @router.post("/datacenter/players/{spid}/collect")
@@ -368,7 +366,7 @@ def _save_forecast(spid: int, strong: int, result: ForecastResult) -> None:
 def _forecast_payload(result: ForecastResult) -> dict:
     return {
         "signal": result.signal,
-        "score": None if result.score is None else decimal_text(result.score),
+        "score": None if result.score is None else _ui_decimal(result.score),
         "up_factors": [_factor_payload(factor) for factor in result.up_factors],
         "down_factors": [_factor_payload(factor) for factor in result.down_factors],
     }
@@ -379,122 +377,16 @@ def _factor_payload(factor) -> dict:
         "rule_id": factor.rule_id,
         "evidence": factor.evidence,
         "source_label": factor.source_label,
-        "score": decimal_text(factor.score),
+        "score": _ui_decimal(factor.score),
     }
 
 
-@router.get("/datacenter/cards", response_class=HTMLResponse)
-def datacenter_cards(
-    request: Request,
-    name: str = "",
-    strong: int = Query(default=1, ge=VIEW_MIN_STRONG, le=MAX_STRONG),
-    sort: str = Query(default="price", pattern="^(name|season|price)$"),
-    order: str = Query(default="desc", pattern="^(asc|desc)$"),
-):
-    query = name.strip()
-    try:
-        rows, total = search_cards(query)
-        players: list[dict] = []
-        if query and rows:
-            grades = list_player_grades_for_spids([row.spid for row in rows])
-            players = list_card_search_views(
-                [_card_dict(row) for row in rows],
-                [_row_dict(grade) for grade in grades],
-                strong,
-                sort,
-                order,
-            )
-    except SQLAlchemyError as exc:
-        return _cards_page(
-            request,
-            name=query,
-            strong=strong,
-            sort=sort,
-            order=order,
-            players=[],
-            total=0,
-            message=None,
-            error=_db_error(exc),
-        )
-    if total == 0:
-        message = _CARD_EMPTY
-    elif query == "":
-        message = "선수명을 입력하면 카드를 찾습니다."
-    elif not players:
-        message = "조건에 맞는 카드가 없습니다."
-    else:
-        message = None
-    return _cards_page(
-        request,
-        name=query,
-        strong=strong,
-        sort=sort,
-        order=order,
-        players=players,
-        total=total,
-        message=message,
-        error=None,
-    )
-
-
-@router.get("/datacenter/cards/{spid}", response_class=HTMLResponse)
+@router.get("/datacenter/cards/{spid}")
 def datacenter_card(
-    request: Request,
     spid: int,
     strong: int = Query(default=1, ge=VIEW_MIN_STRONG, le=MAX_STRONG),
 ):
-    try:
-        grades, stored, choice = _load_player_choice(spid, strong)
-        if choice is None:
-            card = get_card(spid)
-            if card is None:
-                raise HTTPException(status_code=404, detail="카드를 찾을 수 없습니다.")
-            player = card_only_detail_view(_card_dict(card))
-        else:
-            player = _collected_player_view(stored, choice)
-        collect_strongs = strongs_needing_detail(grades)
-    except SQLAlchemyError as exc:
-        raise HTTPException(status_code=503, detail="PostgreSQL에 연결하지 못했습니다.") from exc
-    return templates.TemplateResponse(
-        request,
-        "datacenter/player.html",
-        _detail_context(player, strong, "cards", "/datacenter/cards", collect_strongs),
-    )
-
-
-@router.get("/datacenter/seasons", response_class=HTMLResponse)
-def datacenter_seasons(request: Request):
-    try:
-        rows = list_seasons()
-    except SQLAlchemyError as exc:
-        return _page(
-            request,
-            "datacenter/seasons.html",
-            _view("seasons", seasons=[], message=None, error=_db_error(exc)),
-        )
-    if not rows:
-        return _page(
-            request,
-            "datacenter/seasons.html",
-            _view("seasons", seasons=[], message=_SEASON_EMPTY, error=None),
-        )
-    return _page(
-        request,
-        "datacenter/seasons.html",
-        _view(
-            "seasons",
-            seasons=[
-                {
-                    "season_id": row.season_id,
-                    "class_name": row.class_name,
-                    "season_img": _http_image(row.season_img),
-                }
-                for row in rows
-            ],
-            message=None,
-            error=None,
-        ),
-    )
+    return RedirectResponse(f"/datacenter/players/{spid}?strong={strong}")
 
 
 @router.get("/datacenter/notices", response_class=HTMLResponse)
@@ -675,67 +567,11 @@ def datacenter_refresh_squad_agent(request: Request, token: str):
     return RedirectResponse(f"/datacenter/squad-purchase/agent/{token}", status_code=303)
 
 
-@router.get("/datacenter/daily/{kind}", response_class=HTMLResponse)
-def datacenter_daily(
-    request: Request,
-    kind: str,
-    on: str | None = Query(default=None, alias="date"),
-):
-    if kind not in DAILY_KINDS:
-        raise HTTPException(status_code=404, detail="지원하지 않는 데일리 차트입니다.")
-    snapshot_on, date_error = _parse_snapshot_date(on)
-    context = _view(
-        "daily",
-        kind=kind,
-        title=DAILY_LABELS[kind],
-        kinds=[
-            {"kind": item, "label": DAILY_LABELS[item], "current": item == kind}
-            for item in DAILY_KINDS
-        ],
-        dates=[],
-        sections=[],
-        snapshot_date="",
-        selected_date="",
-        crawled_at="-",
-        message=date_error,
-        error=None,
-    )
-    try:
-        context["dates"] = [item.isoformat() for item in list_daily_dates(kind)]
-        if date_error:
-            return _page(request, "datacenter/daily.html", context)
-        row = (
-            latest_daily_snapshot(kind)
-            if snapshot_on is None
-            else get_daily_snapshot(kind, snapshot_on)
-        )
-    except SQLAlchemyError as exc:
-        context["error"] = _db_error(exc)
-        context["message"] = None
-        context["dates"] = []
-        return _page(request, "datacenter/daily.html", context)
-    if row is None:
-        context["message"] = _DAILY_EMPTY if snapshot_on is None else _DAILY_DATE_EMPTY
-        return _page(request, "datacenter/daily.html", context)
-    sections = _snapshot_sections(row)
-    if not sections:
-        context["message"] = _DAILY_EMPTY
-        context["snapshot_date"] = row.snapshot_date.isoformat()
-        context["selected_date"] = row.snapshot_date.isoformat()
-        context["crawled_at"] = format_kst(row.crawled_at)
-        return _page(request, "datacenter/daily.html", context)
-    context["sections"] = sections
-    context["snapshot_date"] = row.snapshot_date.isoformat()
-    context["selected_date"] = row.snapshot_date.isoformat()
-    context["crawled_at"] = format_kst(row.crawled_at)
-    context["message"] = None
-    return _page(request, "datacenter/daily.html", context)
-
-
 @router.get("/datacenter/watches", response_class=HTMLResponse)
 def datacenter_watches(request: Request):
     try:
         rows = list_price_watches()
+        judgments = _latest_judgments(list_price_judgments())
     except SQLAlchemyError as exc:
         return _page(
             request,
@@ -753,7 +589,10 @@ def datacenter_watches(request: Request):
         "datacenter/watches.html",
         _view(
             "watches",
-            watches=[_watch_view(row) for row in rows],
+            watches=[
+                _watch_view(row, judgments.get((row.spid, row.strong)))
+                for row in rows
+            ],
             message=None,
             error=None,
         ),
@@ -779,66 +618,9 @@ def datacenter_watch(
     )
 
 
-@router.get("/datacenter/judgments", response_class=HTMLResponse)
-def datacenter_judgments(request: Request):
-    try:
-        rows = list_price_judgments()
-    except SQLAlchemyError as exc:
-        return _page(
-            request,
-            "datacenter/judgments.html",
-            _view("judgments", judgments=[], message=None, error=_db_error(exc)),
-        )
-    if not rows:
-        return _page(
-            request,
-            "datacenter/judgments.html",
-            _view("judgments", judgments=[], message=_JUDGMENT_EMPTY, error=None),
-        )
-    return _page(
-        request,
-        "datacenter/judgments.html",
-        _view(
-            "judgments",
-            judgments=[_judgment_view(row) for row in rows],
-            message=None,
-            error=None,
-        ),
-    )
-
-
-@router.get("/datacenter/alerts", response_class=HTMLResponse)
-def datacenter_alerts(request: Request, user_id: str | None = None):
-    parsed = _parse_user_id(user_id)
-    context = _view(
-        "alerts",
-        user_id=user_id or "",
-        inbox=[],
-        alerts=[],
-        inbox_message=_ALERT_USER if parsed is None else None,
-        alerts_message=None,
-        error=None,
-    )
-    try:
-        if parsed is not None:
-            inbox = list_user_alerts(parsed)
-            if inbox:
-                context["inbox"] = [_alert_view(row) for row in inbox]
-            else:
-                context["inbox_message"] = _ALERT_EMPTY
-        stored = list_price_alerts()
-        if stored:
-            context["alerts"] = [_alert_view(row) for row in stored]
-        else:
-            context["alerts_message"] = _ALERT_STORE_EMPTY
-    except SQLAlchemyError as exc:
-        context["error"] = _db_error(exc)
-        context["inbox"] = []
-        context["alerts"] = []
-        context["alerts_message"] = None
-        if parsed is not None:
-            context["inbox_message"] = None
-    return _page(request, "datacenter/alerts.html", context)
+@router.get("/datacenter/judgments")
+def datacenter_judgments():
+    return RedirectResponse("/datacenter/watches")
 
 
 def _page(request: Request, template: str, context: dict):
@@ -865,95 +647,28 @@ def _http_images(value: object) -> list[str]:
     return [url for url in value if isinstance(url, str) and is_remote_image_url(url)]
 
 
-def _parse_snapshot_date(value: str | None) -> tuple[date | None, str | None]:
-    if value is None or value.strip() == "":
-        return None, None
-    text = value.strip()
-    try:
-        parsed = date.fromisoformat(text)
-    except ValueError:
-        return None, _DAILY_DATE_FORMAT
-    if parsed.isoformat() != text:
-        return None, _DAILY_DATE_FORMAT
-    return parsed, None
-
-
-def _parse_user_id(value: str | None) -> int | None:
-    if value is None:
-        return None
-    text = value.strip()
-    if not text.isascii() or not text.isdigit():
-        return None
-    number = int(text)
-    if number < 1 or number > _USER_ID_MAX:
-        return None
-    return number
-
-
-def _money(value: int | None) -> str:
-    if value is None:
-        return "-"
-    return f"{value:,}"
+def _ui_decimal(value: Decimal) -> str:
+    number = value if isinstance(value, Decimal) else Decimal(str(value))
+    text = format(number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
 
 
 def _pct_text(value: Decimal | None) -> str:
     if value is None:
         return "-"
-    text = format(value, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return f"{text}%"
+    return f"{_ui_decimal(value)}%"
 
 
-def _snapshot_sections(row: DailySnapshotRow) -> list[dict]:
-    payload = row.payload if isinstance(row.payload, dict) else {}
-    sections = payload.get("sections")
-    if not isinstance(sections, list):
-        return []
-    return _daily_sections(sections)
+def _latest_judgments(rows: list[PriceJudgmentRow]) -> dict[tuple[int, int], PriceJudgmentRow]:
+    latest: dict[tuple[int, int], PriceJudgmentRow] = {}
+    for row in rows:
+        latest.setdefault((row.spid, row.strong), row)
+    return latest
 
 
-def _daily_sections(sections: list) -> list[dict]:
-    viewed = []
-    for section in sections:
-        if not isinstance(section, dict):
-            continue
-        columns = section.get("columns")
-        names = (
-            [name for name in columns if isinstance(name, str) and name != "images"]
-            if isinstance(columns, list)
-            else []
-        )
-        rows = []
-        raw_rows = section.get("rows")
-        if isinstance(raw_rows, list):
-            for raw in raw_rows:
-                if not isinstance(raw, dict):
-                    continue
-                rows.append(
-                    {
-                        "cells": {name: _cell(raw.get(name)) for name in names},
-                        "images": _http_images(raw.get("images")),
-                    }
-                )
-        viewed.append(
-            {
-                "title": section.get("title") or "",
-                "columns": names,
-                "rows": rows,
-                "images": _http_images(section.get("images")),
-            }
-        )
-    return viewed
-
-
-def _cell(value: object) -> str:
-    if value is None:
-        return ""
-    return str(value)
-
-
-def _watch_view(row: PriceWatchRow) -> dict:
+def _watch_view(row: PriceWatchRow, judgment: PriceJudgmentRow | None = None) -> dict:
     return {
         "name": row.name,
         "spid": row.spid,
@@ -963,6 +678,9 @@ def _watch_view(row: PriceWatchRow) -> dict:
         "season": row.season or "",
         "season_badge": season_badge_url(row.card_meta, row.season),
         "last_current_text": row.last_current_text or "-",
+        "verdict": "-" if judgment is None else judgment.verdict,
+        "pct": "-" if judgment is None else _pct_text(judgment.pct),
+        "judged_at": "-" if judgment is None else format_kst(judgment.judged_at),
     }
 
 
@@ -977,22 +695,6 @@ def _watch_anchor_date(row: PriceWatchRow) -> date:
     if moment.tzinfo is None:
         return moment.date()
     return moment.astimezone(KST).date()
-
-
-def _judgment_view(row: PriceJudgmentRow) -> dict:
-    return {
-        "spid": row.spid,
-        "strong": row.strong,
-        "name": row.name,
-        "href": f"/datacenter/players/{row.spid}?strong={row.strong}",
-        "label": row.label,
-        "verdict": row.verdict,
-        "previous_label": row.previous_label or "-",
-        "current_value": _money(row.current_value),
-        "previous_value": _money(row.previous_value),
-        "pct": _pct_text(row.pct),
-        "judged_at": format_kst(row.judged_at),
-    }
 
 
 def _talk_events(events: list[TalkEventRow], quotes: list[TalkQuoteRow]) -> list[dict]:
@@ -1040,24 +742,7 @@ def _talk_direction(value: str) -> str:
 def _signed_pct(value: Decimal | None) -> str:
     if value is None:
         return "-"
-    number = format(value, "f")
-    if "." in number:
-        number = number.rstrip("0").rstrip(".")
+    number = _ui_decimal(value)
     if value > 0 and not number.startswith("+"):
         number = f"+{number}"
     return f"{number}%"
-
-
-def _alert_view(row: AlertInboxRow) -> dict:
-    return {
-        "name": row.name,
-        "spid": row.spid,
-        "strong": row.strong,
-        "href": f"/datacenter/players/{row.spid}?strong={row.strong}",
-        "direction": row.direction,
-        "label": row.label,
-        "previous_value": _money(row.previous_value),
-        "current_value": _money(row.current_value),
-        "pct": _pct_text(row.pct),
-        "created_at": format_kst(row.created_at),
-    }

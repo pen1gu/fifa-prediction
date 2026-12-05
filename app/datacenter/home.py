@@ -15,7 +15,7 @@ SOURCE_HOSTS = {"fconline.nexon.com", "m.fconline.nexon.com", "youtube.com", "ww
 def _change(value) -> str:
     if value is None:
         return "비교 자료 없음"
-    return f"{float(value):+.1f}%"
+    return f"{float(value):+.2f}%"
 
 
 def _trend(value) -> str:
@@ -42,9 +42,9 @@ def _price_story(card: dict) -> str:
     if change is None:
         movement = "비교할 가격 기록은 아직 부족해요."
     elif change < 0:
-        movement = f"최근 관측 구간에서 가격이 {abs(change):.1f}% 내려왔어요."
+        movement = f"최근 관측 구간에서 가격이 {abs(change):.2f}% 내려왔어요."
     elif change > 0:
-        movement = f"최근 관측 구간에서 가격이 {change:.1f}% 올랐어요."
+        movement = f"최근 관측 구간에서 가격이 {change:.2f}% 올랐어요."
     else:
         movement = "최근 관측 구간에서 가격 변화가 거의 없어요."
     if card.get("verdict") == "지금 검토":

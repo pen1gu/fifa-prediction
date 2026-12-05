@@ -150,7 +150,7 @@ body.dc-body {
 
 .dc-list-head {
     display: grid;
-    grid-template-columns: minmax(360px, 1.4fr) 64px 64px 64px 64px 64px 1fr 88px 40px;
+    grid-template-columns: minmax(420px, 1fr) 72px 64px 200px 112px;
     gap: 8px;
     padding: 10px 32px;
     margin-left: 24px;
@@ -160,6 +160,11 @@ body.dc-body {
     background: var(--dc-navy);
     color: var(--dc-on-navy);
     border-bottom: 1px solid var(--dc-border);
+}
+
+.dc-list-head span:not(:first-child) {
+    text-align: right;
+    white-space: nowrap;
 }
 
 .dc-list-head a {
@@ -173,7 +178,7 @@ body.dc-body {
 
 .dc-player .tr {
     display: grid;
-    grid-template-columns: minmax(360px, 1.4fr) 64px 64px 64px 64px 64px 1fr 88px 40px;
+    grid-template-columns: minmax(420px, 1fr) 72px 64px 200px 112px;
     gap: 8px;
     padding: 12px 32px;
     margin-left: 24px;
@@ -189,18 +194,21 @@ body.dc-body {
 .dc-player .td {
     font-size: 13px;
     text-align: right;
+    white-space: nowrap;
 }
 
 .dc-player .td.default {
+    min-width: 0;
     text-align: left;
+    white-space: normal;
 }
 
 .dc-watch-head,
 .dc-watch-list .dc-player .tr {
-    grid-template-columns: minmax(280px, 1.6fr) 88px minmax(140px, 0.7fr);
+    grid-template-columns: minmax(240px, 1.5fr) 72px minmax(120px, 0.8fr) 72px 88px minmax(148px, 0.9fr);
 }
 
-.dc-watch-head span:last-child {
+.dc-watch-head span:not(:first-child) {
     text-align: right;
 }
 
@@ -274,6 +282,26 @@ a.dc-watch-row {
 
 .info_middle .foot strong {
     color: var(--dc-text);
+}
+
+.info_summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+}
+
+.info_summary .dc-stat-chip {
+    background: var(--dc-chip);
+    border-radius: var(--dc-radius-control);
+    padding: 1px 6px;
+    font-size: 11px;
+    color: var(--dc-text);
+}
+
+.info_summary .dc-stat-chip .txt {
+    color: var(--dc-muted);
+    margin-right: 3px;
 }
 
 .td_ar_bp {
@@ -696,6 +724,17 @@ a.dc-watch-row {
     cursor: crosshair;
 }
 
+.dc-price-register {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.dc-price-register .dc-price-empty {
+    margin: 0;
+}
+
 .dc-price-empty {
     margin: 0;
     color: var(--dc-muted);
@@ -804,6 +843,11 @@ a.dc-watch-row {
     border-radius: var(--dc-radius-control);
     padding: 4px 8px;
     font-size: 12px;
+}
+
+.dc-name-list img {
+    display: block;
+    height: 18px;
 }
 
 .dc-chip .txt {

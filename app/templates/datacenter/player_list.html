@@ -2,12 +2,8 @@
     <span>선수</span>
     <span>급여</span>
     <span>OVR</span>
-    <span></span>
-    <span></span>
-    <span></span>
     <span>선수 가치(BP)</span>
     <span>평점</span>
-    <span></span>
 </div>
 
 <div class="player_list">
@@ -42,6 +38,13 @@
                             <div class="foot">{{ p.foot }}</div>
                             {% endif %}
                         </div>
+                        {% if p.summary %}
+                        <div class="info_summary">
+                            {% for item in p.summary %}
+                            <span class="dc-stat-chip"><span class="txt">{{ item.label }}</span> {{ item.value }}</span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
                         {% if p.grade_note %}
                         <div class="dc-meta-muted" style="font-size:11px;color:#8fa3bc;margin-top:4px;">{{ p.grade_note }}</div>
                         {% endif %}
@@ -50,9 +53,6 @@
             </div>
             <div class="td td_ar">{{ p.salary or '-' }}</div>
             <div class="td td_ar">{{ p.base_ovr or '-' }}</div>
-            <div class="td td_ar">-</div>
-            <div class="td td_ar">-</div>
-            <div class="td td_ar">-</div>
             <div class="td td_ar_bp">
                 {% if p.bp_by_strong and strong in p.bp_by_strong and p.bp_by_strong[strong] is not none %}
                 <span class="bp-active">{{ strong }}강 {{ "{:,}".format(p.bp_by_strong[strong]) }}</span>
@@ -63,7 +63,6 @@
                 {% endif %}
             </div>
             <div class="td td_ar_score">{{ p.rating or '-' }}</div>
-            <div class="td td_ar_toggle">-</div>
         </div>
     </div>
     {% endfor %}

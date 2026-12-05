@@ -73,7 +73,6 @@ def test_player_page_shows_collect_progress_when_detail_is_empty(monkeypatch):
 
     assert response.status_code == 200
     assert row.name in response.text
-    assert f"spid {row.spid}" in response.text
     assert COLLECT_LABEL in response.text
     assert "상세 미수집" not in response.text
     assert 'role="progressbar"' in response.text
@@ -91,7 +90,6 @@ def test_player_page_hides_collect_progress_when_details_are_fresh(monkeypatch):
 
     assert response.status_code == 200
     assert "손흥민" in response.text
-    assert f"spid {SPID}" in response.text
     assert COLLECT_LABEL not in response.text
     assert "상세 미수집" not in response.text
     assert "data-strongs" not in response.text
@@ -120,17 +118,18 @@ def test_card_page_shows_collect_progress_when_player_row_is_missing(monkeypatch
     )
 
     client = TestClient(app)
-    response = client.get(f"/datacenter/cards/{card.spid}")
+    response = client.get(f"/datacenter/players/{card.spid}")
 
     assert response.status_code == 200
     assert card.name in response.text
-    assert f"spid {card.spid}" in response.text
     assert COLLECT_LABEL in response.text
     assert "상세 미수집" not in response.text
     assert 'role="progressbar"' in response.text
     assert f'data-strongs="{ALL_STRONGS}"' in response.text
     assert f'data-url="/datacenter/players/{card.spid}/collect"' in response.text
-    assert client.get(f"/datacenter/players/{card.spid}").status_code == 404
+    redirected = client.get(f"/datacenter/cards/{card.spid}", follow_redirects=False)
+    assert redirected.status_code == 307
+    assert redirected.headers["location"] == f"/datacenter/players/{card.spid}?strong=1"
 
 
 def test_collect_post_saves_one_grade_and_skips_fresh(monkeypatch):

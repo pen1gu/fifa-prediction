@@ -45,6 +45,11 @@ _CHART_PAD_RIGHT = 16
 _CHART_PAD_TOP = 20
 _CHART_PAD_BOTTOM = 32
 _MONTH_DAY = re.compile(r"^(\d+)\.(\d+)$")
+_SEASON_FILE_CODE = re.compile(r"^[A-Za-z0-9_-]+$")
+_NEXON_SEASON_PNG = (
+    "https://ssl.nexon.com/s2/game/fc/online/obt/externalAssets/new/season/{code}.png"
+)
+_BORROWED_META_FIELDS = ("season_img", "salary", "base_ovr", "positions", "foot", "rating")
 
 
 def format_bp(value: int | None) -> str:
@@ -54,16 +59,12 @@ def format_bp(value: int | None) -> str:
 
 
 def season_badge_url(meta: dict | None, season_code: str | None) -> str | None:
-    if not meta:
-        return None
-    img = meta.get("season_img")
-    if isinstance(img, str) and img:
-        return img
-    if season_code:
-        return (
-            "https://ssl.nexon.com/s2/game/fc/online/obt/externalAssets/new/season/"
-            f"{season_code}.png"
-        )
+    if isinstance(meta, dict):
+        img = meta.get("season_img")
+        if isinstance(img, str) and img:
+            return img
+    if isinstance(season_code, str) and _SEASON_FILE_CODE.fullmatch(season_code):
+        return _NEXON_SEASON_PNG.format(code=season_code)
     return None
 
 
@@ -98,21 +99,24 @@ def price_point_anchor(
 
 def player_view(row: dict[str, Any], *, active_strong: int) -> dict[str, Any]:
     meta = row.get("card_meta") or {}
+    profile = _profile_dict(meta)
     bp_map = meta.get("bp_by_strong") or {}
     active_price = row.get("price")
     if active_price is None and bp_map:
         raw = bp_map.get(str(active_strong))
         if isinstance(raw, int):
             active_price = raw
+    positions = (profile or {}).get("positions") or meta.get("positions") or []
     return {
         **row,
         "meta": meta,
         "season_badge": season_badge_url(meta, row.get("season") or None),
-        "positions": meta.get("positions") or [],
-        "foot": meta.get("foot"),
-        "salary": meta.get("salary"),
-        "base_ovr": meta.get("base_ovr"),
+        "positions": positions if isinstance(positions, list) else [],
+        "foot": (profile or {}).get("weak_foot") or meta.get("foot"),
+        "salary": (profile or {}).get("salary") or meta.get("salary"),
+        "base_ovr": (profile or {}).get("ovr") or meta.get("base_ovr"),
         "rating": meta.get("rating"),
+        "summary": _summary_chips(_ability_detail(meta)),
         "price_text": format_bp(active_price),
         "bp_by_strong": {
             int(k): v for k, v in bp_map.items() if str(k).isdigit() and v is not None
@@ -126,6 +130,7 @@ def player_detail_view(
     *,
     active_strong: int,
 ) -> dict[str, Any]:
+    row = _merge_sibling_meta(row, grades, active_strong)
     view = player_view(row, active_strong=active_strong)
     detail = _ability_detail(view["meta"])
     profile = detail.get("profile") if detail else None
@@ -231,7 +236,7 @@ def list_collected_views(
         choice = choose_collected_player(group, requested_strong)
         if choice is None:
             continue
-        row = dict(choice["display"])
+        row = _merge_sibling_meta(choice["display"], group, requested_strong)
         row["grade_note"] = choice["note"]
         chosen.append(row)
     return _sort_collected_rows(chosen, sort, order)
@@ -259,6 +264,35 @@ def list_card_search_views(
             continue
         views.append(player_view(_card_only_row(card), active_strong=1))
     return _sort_collected_rows(views, sort, order)
+
+
+def list_card_page_views(
+    cards: list[dict[str, Any]],
+    grades: list[dict[str, Any]],
+    requested_strong: int,
+) -> list[dict[str, Any]]:
+    """넘겨준 카드 순서를 유지한 채 수집분과 카드만 있는 행을 한 줄로 합친다."""
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for row in grades:
+        spid = row.get("spid")
+        if _is_spid(spid):
+            grouped.setdefault(spid, []).append(row)
+    views: list[dict[str, Any]] = []
+    for card in cards:
+        spid = card.get("spid")
+        if not _is_spid(spid):
+            continue
+        choice = choose_collected_player(grouped.get(spid, []), requested_strong)
+        if choice is None:
+            views.append(player_view(_card_only_row(card), active_strong=1))
+            continue
+        row = _merge_sibling_meta(choice["display"], grouped[spid], requested_strong)
+        row["grade_note"] = choice["note"]
+        shown = row.get("strong")
+        views.append(
+            player_view(row, active_strong=shown if _is_grade(shown) else requested_strong)
+        )
+    return views
 
 
 def card_only_detail_view(card: dict[str, Any]) -> dict[str, Any]:
@@ -562,6 +596,117 @@ def _stored_detail(row: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(meta, dict):
         return None
     return _ability_detail(meta)
+
+
+def _merge_sibling_meta(
+    display: dict[str, Any],
+    siblings: list[dict[str, Any]],
+    requested_strong: int,
+) -> dict[str, Any]:
+    merged = dict(display)
+    indexed = _rows_by_strong(siblings)
+    display_strong = display.get("strong")
+    if _is_grade(display_strong):
+        indexed[display_strong] = display
+    sources = _meta_sources(
+        indexed,
+        display_strong if _is_grade(display_strong) else None,
+        requested_strong,
+    )
+    meta = dict(merged.get("card_meta") or {})
+    for field in _BORROWED_META_FIELDS:
+        if not _meta_value_missing(field, meta.get(field)):
+            continue
+        for source in sources:
+            source_meta = source.get("card_meta")
+            if not isinstance(source_meta, dict):
+                continue
+            candidate = source_meta.get(field)
+            if _meta_value_missing(field, candidate):
+                continue
+            if field == "positions" and isinstance(candidate, list):
+                meta[field] = list(candidate)
+            else:
+                meta[field] = candidate
+            break
+    if _ability_detail(meta) is None:
+        for source in sources:
+            borrowed = _stored_detail(source)
+            if borrowed is not None:
+                meta["detail"] = borrowed
+                break
+    merged["card_meta"] = meta
+    return merged
+
+
+def _meta_sources(
+    indexed: dict[int, dict[str, Any]],
+    display_strong: int | None,
+    requested_strong: int,
+) -> list[dict[str, Any]]:
+    ordered: list[dict[str, Any]] = []
+    seen: set[int] = set()
+
+    def add(strong: int | None) -> None:
+        if not _is_grade(strong) or strong in seen or strong not in indexed:
+            return
+        seen.add(strong)
+        ordered.append(indexed[strong])
+
+    add(display_strong)
+    add(requested_strong)
+    add(1)
+    for strong in sorted(indexed):
+        add(strong)
+    return ordered
+
+
+def _is_grade(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _meta_value_missing(field: str, value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str) and not value.strip():
+        return True
+    if field == "positions" and isinstance(value, list) and not value:
+        return True
+    return False
+
+
+def _profile_dict(meta: dict[str, Any]) -> dict[str, Any] | None:
+    detail = _ability_detail(meta)
+    if detail is None:
+        return None
+    profile = detail.get("profile")
+    if not isinstance(profile, dict):
+        return None
+    return profile
+
+
+def _summary_chips(detail: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(detail, dict):
+        return []
+    summary = detail.get("summary")
+    if not isinstance(summary, list):
+        return []
+    chips: list[dict[str, Any]] = []
+    for item in summary:
+        if not isinstance(item, dict):
+            continue
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        value = item.get("value")
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                continue
+        elif value is None:
+            continue
+        chips.append({"label": label.strip(), "value": value})
+    return chips
 
 
 def _sort_collected_rows(

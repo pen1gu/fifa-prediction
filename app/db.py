@@ -206,7 +206,11 @@ class PriceAlert(Base):
 class Forecast(Base):
     __tablename__ = "forecasts"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
     spid: Mapped[int] = mapped_column(BigInteger, nullable=False)
     strong: Mapped[int] = mapped_column(Integer, nullable=False)
     signal: Mapped[str] = mapped_column(Text, nullable=False)
@@ -359,32 +363,45 @@ def list_players(
     return players, int(total or 0), int(filtered_count or 0)
 
 
-def list_datacenter_players(name: str, limit: int = 100, offset: int = 0) -> tuple[list[PlayerRow], int, int]:
+def list_datacenter_cards(
+    name: str,
+    limit: int = 100,
+    offset: int = 0,
+    strong: int = 1,
+    sort: str = "price",
+    order: str = "desc",
+) -> tuple[list[CardRow], int, int]:
+    """카드 명단을 수집 여부 다음 sort로 SQL에서 페이지한다.
+
+    total은 카드 전체 수, filtered는 이름 조건에 맞는 카드 수다.
+    """
     engine = _current_engine()
     _ensure_schema(engine)
-    listed = select(
-        Player.spid,
-        Player.name,
-        Player.season,
-        Player.strong,
-        Player.price,
-        Player.photo_url,
-        Player.crawled_at,
-    )
-    if name != "":
-        listed = listed.where(Player.name.like(f"%{name}%"))
-    
-    count_query = select(func.count(func.distinct(Player.spid)))
-    if name != "":
-        count_query = count_query.where(Player.name.like(f"%{name}%"))
-    
-    listed = listed.order_by(Player.spid.asc(), Player.strong.asc()).limit(limit).offset(offset)
+    name_filter = Card.name.like(f"%{name}%") if name != "" else None
+    listed = _datacenter_card_page(strong, sort, order)
+    if name_filter is not None:
+        listed = listed.where(name_filter)
+    listed = listed.limit(limit).offset(offset)
     with Session(engine) as session:
-        total = session.scalar(select(func.count(func.distinct(Player.spid))))
-        filtered_count = session.scalar(count_query)
-        rows = session.execute(listed).all()
-        players = [_tuple_to_player_row(row) for row in rows]
-    return players, int(total or 0), int(filtered_count or 0)
+        total = int(session.scalar(select(func.count()).select_from(Card)) or 0)
+        if name_filter is None:
+            filtered_count = total
+        else:
+            filtered_count = int(
+                session.scalar(select(func.count()).select_from(Card).where(name_filter)) or 0
+            )
+        found = session.execute(listed).all()
+    cards = [
+        CardRow(
+            spid=int(card.spid),
+            name=card.name,
+            season_id=int(card.season_id),
+            class_name=class_name,
+            season_img=season_img,
+        )
+        for card, class_name, season_img in found
+    ]
+    return cards, total, filtered_count
 
 
 def get_player(spid: int, strong: int) -> PlayerRow | None:
@@ -649,6 +666,35 @@ def get_card(spid: int) -> CardRow | None:
         season_id=int(card.season_id),
         class_name=class_name,
         season_img=season_img,
+    )
+
+
+def _datacenter_card_page(strong: int, sort: str, order: str):
+    """수집된 spid를 앞에 두고, 요청 강화 시세가 없으면 그 그룹 뒤로 보낸다."""
+    collected_ids = select(Player.spid).distinct().subquery()
+    grade_price = (
+        select(Player.spid.label("spid"), Player.price.label("price"))
+        .where(Player.strong == strong)
+        .subquery()
+    )
+    collected_first = case((collected_ids.c.spid.is_not(None), 0), else_=1)
+    descending = order == "desc"
+    order_by = [collected_first]
+    if sort == "name":
+        order_by.append(Card.name.desc() if descending else Card.name.asc())
+    elif sort == "season":
+        order_by.append(case((Season.class_name.is_(None), 1), else_=0))
+        order_by.append(Season.class_name.desc() if descending else Season.class_name.asc())
+    else:
+        order_by.append(case((grade_price.c.price.is_(None), 1), else_=0))
+        order_by.append(grade_price.c.price.desc() if descending else grade_price.c.price.asc())
+    order_by.append(Card.spid.asc())
+    return (
+        select(Card, Season.class_name, Season.season_img)
+        .outerjoin(Season, Season.season_id == Card.season_id)
+        .outerjoin(collected_ids, collected_ids.c.spid == Card.spid)
+        .outerjoin(grade_price, grade_price.c.spid == Card.spid)
+        .order_by(*order_by)
     )
 
 
@@ -991,7 +1037,8 @@ def save_registered_price_watch(
     watch = _price_watch_upsert()
     point_stmt = _price_point_upsert()
     with Session(engine) as session:
-        _write_price_points(session, point_stmt, spid, strong, points, crawled_at)
+        if points:
+            _write_price_points(session, point_stmt, spid, strong, points, crawled_at)
         session.execute(
             watch,
             {
@@ -1004,7 +1051,8 @@ def save_registered_price_watch(
                 "image_urls": image_urls,
             },
         )
-        _record_price_move(session, spid, strong, points, crawled_at)
+        if points:
+            _record_price_move(session, spid, strong, points, crawled_at)
         session.commit()
 
 
@@ -1504,6 +1552,48 @@ def _tuple_to_player_row(row: tuple) -> PlayerRow:
 
 def _ensure_schema(engine: Engine) -> None:
     Base.metadata.create_all(engine)
+    _repair_sqlite_forecast_id(engine)
+
+
+def _repair_sqlite_forecast_id(engine: Engine) -> None:
+    # SQLite는 INTEGER PRIMARY KEY만 비운 id에 번호를 넣는다. BIGINT면 저장이 실패한다.
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        info = conn.execute(text("PRAGMA table_info(forecasts)")).fetchall()
+        if not info:
+            return
+        id_type = next((str(row[2]).upper() for row in info if row[1] == "id"), "")
+        if id_type == "INTEGER":
+            return
+        conn.execute(
+            text(
+                """
+                CREATE TABLE forecasts_rowid (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    spid BIGINT NOT NULL,
+                    strong INTEGER NOT NULL,
+                    signal TEXT NOT NULL,
+                    score NUMERIC,
+                    factors JSON NOT NULL,
+                    created_at DATETIME NOT NULL
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO forecasts_rowid (
+                    id, spid, strong, signal, score, factors, created_at
+                )
+                SELECT id, spid, strong, signal, score, factors, created_at
+                FROM forecasts
+                """
+            )
+        )
+        conn.execute(text("DROP TABLE forecasts"))
+        conn.execute(text("ALTER TABLE forecasts_rowid RENAME TO forecasts"))
 
 
 def _stored_urls(value: object) -> tuple[str, ...]:

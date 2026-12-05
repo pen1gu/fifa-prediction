@@ -49,7 +49,7 @@ def test_home_shows_last_opened_plan_and_agent_action(monkeypatch):
     assert "구매 검토" in response.text
     assert "판단 근거 보기" in response.text
     assert "FC AGENT의 한마디" in response.text
-    assert "최근 관측 구간에서 가격이 8.0% 내려왔어요." in response.text
+    assert "최근 관측 구간에서 가격이 8.00% 내려왔어요." in response.text
     assert f"/datacenter/squad-purchase/agent/{token}" in response.text
 
 
@@ -73,7 +73,7 @@ def test_home_story_connects_creator_quote_to_price_and_action():
     story = _story(card)
     assert "엠제이 TV" in story
     assert "다음 주에 더 내려갈 수 있어요" in story
-    assert "6.0% 내려왔어요" in story
+    assert "6.00% 내려왔어요" in story
     assert "기다려봐요" in story
     assert _sources(card)[0]["url"] == "https://www.youtube.com/watch?v=123"
 
@@ -85,7 +85,7 @@ def test_home_story_does_not_invent_notice_price_direction():
     }
     story = _story(card)
     assert "테스트 선수 이벤트" in story
-    assert "8.0% 올랐어요" in story
+    assert "8.00% 올랐어요" in story
     assert "관망해요" in story
     assert "오를 것" not in story
     assert _sources(card)[0]["url"].startswith("https://fconline.nexon.com/")

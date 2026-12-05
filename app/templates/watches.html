@@ -22,7 +22,6 @@
         <thead>
         <tr>
             <th>선수</th>
-            <th>spid</th>
             <th>강화</th>
             <th>다음 실행</th>
             <th>현재가</th>
@@ -33,7 +32,6 @@
         {% for watch in watches %}
         <tr>
             <td>{% for url in watch.images %}<img src="{{ url }}" alt="" width="40">{% endfor %} {{ watch.name }}</td>
-            <td>{{ watch.spid }}</td>
             <td>{{ watch.strong }}</td>
             <td>{{ watch.next_run_at }}</td>
             <td>{{ watch.current_text }}</td>
