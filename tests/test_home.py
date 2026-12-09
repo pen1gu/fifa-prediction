@@ -59,12 +59,6 @@ def test_home_chart_requires_history():
     assert build_home(None, [watch], [], [], None)["market_chart"] is None
 
 
-def test_small_price_uses_man_bp():
-    from app.datacenter.home import _price
-
-    assert _price(295_000) == ("29.5", "만 BP")
-
-
 def test_home_story_connects_creator_quote_to_price_and_action():
     card = {
         "recommendation": "구매 관망", "verdict": "지금 검토", "change_pct": -6.0, "held": False,

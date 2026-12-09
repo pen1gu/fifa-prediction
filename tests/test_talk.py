@@ -149,36 +149,32 @@ def test_parse_talk_page_reads_upcoming_past_and_season():
     assert pin.video_url == "https://www.youtube.com/watch?v=pinvid&t=8"
 
 
-def test_parse_talk_page_allows_missing_upcoming_section():
+def test_parse_talk_page_errors_and_missing_upcoming():
+    # test_parse_talk_page_allows_missing_upcoming_section
     start = TALK_HTML.index('<section class="past">')
     events = parse_talk_page(TALK_HTML[start:], TODAY)
     assert [event.event_key for event in events] == ["e1105", "26tots"]
-
-
-def test_parse_talk_page_raises_when_body_empty():
+    # test_parse_talk_page_raises_when_body_empty
     with pytest.raises(CrawlError):
         parse_talk_page("", TODAY)
-
-
-def test_parse_talk_page_raises_when_quote_has_no_video_id():
+    # test_parse_talk_page_raises_when_quote_has_no_video_id
     html = TALK_HTML.replace('data-play="upvid"', 'data-play=""', 1)
     with pytest.raises(CrawlError):
         parse_talk_page(html, TODAY)
 
 
-def test_resolve_talk_date_keeps_this_year_until_the_date_is_far_ahead():
+def test_talk_date_and_slot():
+    # test_resolve_talk_date_keeps_this_year_until_the_date_is_far_ahead
     assert resolve_talk_date("9.22", date(2026, 11, 11)) == date(2026, 9, 22)
     assert resolve_talk_date("11.12", date(2027, 1, 5)) == date(2026, 11, 12)
-
-
-def test_next_talk_slot_is_once_a_day_at_kst_18():
+    # test_next_talk_slot_is_once_a_day_at_kst_18
     assert next_talk_slot(datetime(2026, 11, 11, 17, 59, tzinfo=KST)) == datetime(2026, 11, 11, 18, tzinfo=KST)
     assert next_talk_slot(datetime(2026, 11, 11, 18, tzinfo=KST)) == datetime(2026, 11, 12, 18, tzinfo=KST)
     assert next_talk_slot(datetime(2026, 11, 11, 23, 30, tzinfo=KST)) == datetime(2026, 11, 12, 18, tzinfo=KST)
-
-
-def test_talk_should_fetch_skips_only_before_the_slot():
+    # test_talk_should_fetch_skips_only_before_the_slot
     slot = datetime(2026, 11, 11, 18, tzinfo=KST)
     assert talk_should_fetch(None, datetime(2026, 11, 11, 1, tzinfo=KST)) is True
     assert talk_should_fetch(slot, datetime(2026, 11, 11, 17, 59, tzinfo=KST)) is False
     assert talk_should_fetch(slot, slot) is True
+
+

@@ -81,7 +81,8 @@ def test_player_page_shows_collect_progress_when_detail_is_empty(monkeypatch):
     assert "collect.js" in response.text
 
 
-def test_player_page_hides_collect_progress_when_details_are_fresh(monkeypatch):
+def test_player_page_hides_progress_when_fresh_and_lists_only_stale_grades(monkeypatch):
+    # test_player_page_hides_collect_progress_when_details_are_fresh
     now = datetime.now(timezone.utc)
     rows = [_row(strong, _fresh_detail(now)) for strong in range(1, 14)]
     monkeypatch.setattr("app.datacenter.routes.list_player_grades", lambda spid: rows)
@@ -94,9 +95,7 @@ def test_player_page_hides_collect_progress_when_details_are_fresh(monkeypatch):
     assert "상세 미수집" not in response.text
     assert "data-strongs" not in response.text
     assert "collect.js" not in response.text
-
-
-def test_player_page_lists_only_grades_that_need_collect(monkeypatch):
+    # test_player_page_lists_only_grades_that_need_collect
     now = datetime.now(timezone.utc)
     rows = [_row(1, _fresh_detail(now)), _row(2, {"detail": {}})]
     monkeypatch.setattr("app.datacenter.routes.list_player_grades", lambda spid: rows)
@@ -204,16 +203,15 @@ def test_collect_post_returns_failure_without_saving(monkeypatch):
     assert saved == []
 
 
-def test_collect_post_unknown_spid_is_404(monkeypatch):
+def test_collect_post_unknown_spid_404_and_database_error_503(monkeypatch):
+    # test_collect_post_unknown_spid_is_404
     monkeypatch.setattr("app.ingest.list_player_grades", lambda spid: [])
     monkeypatch.setattr("app.ingest.get_card", lambda spid: None)
 
     response = TestClient(app).post(f"/datacenter/players/{SPID}/collect?strong=1")
 
     assert response.status_code == 404
-
-
-def test_collect_post_database_error_is_503(monkeypatch):
+    # test_collect_post_database_error_is_503
     def down(spid):
         raise SQLAlchemyError("down")
 

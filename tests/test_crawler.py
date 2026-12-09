@@ -36,7 +36,8 @@ FIXTURE = """
 """
 
 
-def test_parse_player_list_includes_photo_url():
+def test_parse_player_list_and_card_meta():
+    # test_parse_player_list_includes_photo_url
     cards = parse_player_list(FIXTURE, strong=1)
     assert len(cards) == 1
     card = cards[0]
@@ -50,9 +51,7 @@ def test_parse_player_list_includes_photo_url():
     assert card.card_meta is not None
     assert card.card_meta["salary"] == "32"
     assert card.card_meta["base_ovr"] == "122"
-
-
-def test_parse_card_meta_positions():
+    # test_parse_card_meta_positions
     from bs4 import BeautifulSoup
 
     unit = BeautifulSoup(FIXTURE, "html.parser").select_one("div[id^=area_playerunit_]")
@@ -107,7 +106,8 @@ ABILITY_HTML = """
 """
 
 
-def test_parse_player_ability_profile_summary_and_speed():
+def test_parse_player_ability():
+    # test_parse_player_ability_profile_summary_and_speed
     parsed = parse_player_ability(ABILITY_HTML)
     assert parsed["profile"]["main_pos"] == "RW"
     assert parsed["profile"]["traits"]
@@ -133,6 +133,59 @@ def test_parse_player_ability_profile_summary_and_speed():
     assert parsed["adaptations"] == []
     assert parsed["compare_spids"] == []
     assert parsed["compare"] == []
+    # test_parse_player_ability_position_team_color_and_compare
+    parsed = parse_player_ability(ABILITY_DETAIL_HTML)
+    assert parsed["position_ovr"] == [{"pos": "ST", "ovr": "103"}]
+    assert parsed["team_colors"]["affiliation"] == [{"id": 2006, "name": "잉글랜드"}]
+    assert parsed["team_colors"]["relation"] == [{"id": 40261, "name": "2021 잉글랜드"}]
+    assert parsed["compare"] == [{"spid": 238246669, "season": "20NG"}]
+    assert parsed["compare_spids"] == [238246669]
+    assert parsed["adaptations"] == []
+    assert [item["label"] for item in parsed["summary"]] == [
+        "스피드",
+        "슛",
+        "패스",
+        "드리블",
+        "수비",
+        "피지컬",
+    ]
+    # test_parse_player_ability_rw_placeholders_and_compare_spids
+    parsed = parse_player_ability(ABILITY_EXTRA_HTML)
+    rw = next(item for item in parsed["position_ovr"] if item["pos"] == "RW")
+    assert rw["ovr"] == "107"
+    names = [
+        item["name"]
+        for item in parsed["team_colors"]["affiliation"] + parsed["team_colors"]["relation"]
+    ]
+    assert "소속 팀컬러" not in names
+    assert "관계 팀컬러" not in names
+    assert "강화 팀컬러" not in names
+    assert "잉글랜드" in names
+    assert parsed["adaptations"] == [{"text": "1", "grow": 0}, {"text": "5", "grow": 4}]
+    assert 238246669 in parsed["compare_spids"]
+    assert 253246669 in parsed["compare_spids"]
+    assert 283246669 not in parsed["compare_spids"]
+    # test_parse_player_ability_accepts_goalkeeper_summary
+    html = (
+        ABILITY_HTML.replace(">스피드<", ">다이빙<")
+        .replace(">슛<", ">핸들링<")
+        .replace(">패스<", ">킥<")
+        .replace(">드리블<", ">반응속도<")
+        .replace(">수비<", ">스피드<")
+        .replace(">피지컬<", ">위치선정<")
+    )
+    parsed = parse_player_ability(html)
+    assert [item["label"] for item in parsed["summary"]] == [
+        "다이빙",
+        "핸들링",
+        "킥",
+        "반응속도",
+        "스피드",
+        "위치선정",
+    ]
+    # test_parse_player_ability_raises_when_summary_missing
+    with pytest.raises(CrawlError):
+        parse_player_ability("<div class='ovr'>107</div>")
 
 
 ABILITY_DETAIL_HTML = (
@@ -150,24 +203,6 @@ ABILITY_DETAIL_HTML = (
 )
 
 
-def test_parse_player_ability_position_team_color_and_compare():
-    parsed = parse_player_ability(ABILITY_DETAIL_HTML)
-    assert parsed["position_ovr"] == [{"pos": "ST", "ovr": "103"}]
-    assert parsed["team_colors"]["affiliation"] == [{"id": 2006, "name": "잉글랜드"}]
-    assert parsed["team_colors"]["relation"] == [{"id": 40261, "name": "2021 잉글랜드"}]
-    assert parsed["compare"] == [{"spid": 238246669, "season": "20NG"}]
-    assert parsed["compare_spids"] == [238246669]
-    assert parsed["adaptations"] == []
-    assert [item["label"] for item in parsed["summary"]] == [
-        "스피드",
-        "슛",
-        "패스",
-        "드리블",
-        "수비",
-        "피지컬",
-    ]
-
-
 ABILITY_EXTRA_HTML = (
     ABILITY_DETAIL_HTML
     + """
@@ -183,24 +218,6 @@ ABILITY_EXTRA_HTML = (
 )
 
 
-def test_parse_player_ability_rw_placeholders_and_compare_spids():
-    parsed = parse_player_ability(ABILITY_EXTRA_HTML)
-    rw = next(item for item in parsed["position_ovr"] if item["pos"] == "RW")
-    assert rw["ovr"] == "107"
-    names = [
-        item["name"]
-        for item in parsed["team_colors"]["affiliation"] + parsed["team_colors"]["relation"]
-    ]
-    assert "소속 팀컬러" not in names
-    assert "관계 팀컬러" not in names
-    assert "강화 팀컬러" not in names
-    assert "잉글랜드" in names
-    assert parsed["adaptations"] == [{"text": "1", "grow": 0}, {"text": "5", "grow": 4}]
-    assert 238246669 in parsed["compare_spids"]
-    assert 253246669 in parsed["compare_spids"]
-    assert 283246669 not in parsed["compare_spids"]
-
-
 PRICE_HTML = """
 <div>시세</div>
 <div>현재가</div>
@@ -211,27 +228,22 @@ var json1 = {"time":["10.17","10.16","10.15"], "value":["1000","980","970"]};
 """
 
 
-def test_parse_player_price_three_points_are_int():
+def test_parse_player_price():
+    # test_parse_player_price_three_points_are_int
     parsed = parse_player_price(PRICE_HTML)
     assert len(parsed["points"]) == 3
     assert parsed["points"][0] == {"label": "10.17", "value": 1000}
     assert all(isinstance(point["value"], int) for point in parsed["points"])
     assert parsed["current_text"] == "2만 9,800"
-
-
-def test_parse_player_price_raises_when_lengths_differ():
+    # test_parse_player_price_raises_when_lengths_differ
     with pytest.raises(CrawlError):
         parse_player_price(
             '<script>var json1 = {"time":["10.17","10.16","10.15"], "value":["1000","1100"]};</script>'
         )
-
-
-def test_parse_player_price_raises_when_value_is_not_numeric():
+    # test_parse_player_price_raises_when_value_is_not_numeric
     with pytest.raises(CrawlError):
         parse_player_price('<script>var json1 = {"time":["10.17"], "value":["abc"]};</script>')
-
-
-def test_parse_player_price_raises_without_json1():
+    # test_parse_player_price_raises_without_json1
     with pytest.raises(CrawlError):
         parse_player_price("<div>시세</div><div>현재가</div><div>2만 9,800</div>")
 
@@ -250,15 +262,14 @@ INFO_HTML = """
 """
 
 
-def test_parse_player_info_club_row_and_ranker_missing():
+def test_parse_player_info():
+    # test_parse_player_info_club_row_and_ranker_missing
     parsed = parse_player_info(INFO_HTML)
     assert parsed["career"] == [{"year": "2024", "club": "아스널", "loan": ""}]
     assert parsed["club_career"] == [{"year": "2024", "club": "아스널", "loan": ""}]
     assert parsed["ranker"] is None
     assert parsed["live"] is None
-
-
-def test_parse_player_info_live_numbers_and_ranker_row():
+    # test_parse_player_info_live_numbers_and_ranker_row
     parsed = parse_player_info(
         """
         <div class="data_detail_live">
@@ -279,32 +290,8 @@ def test_parse_player_info_live_numbers_and_ranker_row():
     assert parsed["ranker"] == ["10", "3", "2"]
 
 
-def test_parse_player_ability_accepts_goalkeeper_summary():
-    html = (
-        ABILITY_HTML.replace(">스피드<", ">다이빙<")
-        .replace(">슛<", ">핸들링<")
-        .replace(">패스<", ">킥<")
-        .replace(">드리블<", ">반응속도<")
-        .replace(">수비<", ">스피드<")
-        .replace(">피지컬<", ">위치선정<")
-    )
-    parsed = parse_player_ability(html)
-    assert [item["label"] for item in parsed["summary"]] == [
-        "다이빙",
-        "핸들링",
-        "킥",
-        "반응속도",
-        "스피드",
-        "위치선정",
-    ]
-
-
-def test_parse_player_ability_raises_when_summary_missing():
-    with pytest.raises(CrawlError):
-        parse_player_ability("<div class='ovr'>107</div>")
-
-
-def test_attach_ability_merges_detail_only_on_target_strong():
+def test_attach_ability_merges_detail_price_and_stored():
+    # test_attach_ability_merges_detail_only_on_target_strong
     shared = {"salary": "24", "positions": [{"pos": "RW", "ovr": "107"}]}
     cards = [
         PlayerCard(spid=1, name="부카요 사카", season="HG", strong=1, price=100, photo_url=None, card_meta=shared),
@@ -332,29 +319,7 @@ def test_attach_ability_merges_detail_only_on_target_strong():
     assert updated[0].card_meta["detail"]["profile"]["main_pos"] == "RW"
     assert "detail" not in updated[1].card_meta
     assert "detail" not in shared
-
-
-def test_attach_ability_keeps_card_when_fetch_fails():
-    cards = [
-        PlayerCard(spid=9, name="사카", season=None, strong=3, price=1, photo_url=None, card_meta={"salary": "24"}),
-    ]
-
-    def fetch(spid, strong):
-        raise CrawlError(f"spid {spid} strong {strong} 실패")
-
-    updated, failed = attach_ability(
-        cards,
-        3,
-        fetch,
-        fetch_price=fetch,
-        fetch_info=fetch,
-    )
-    assert failed == (9,)
-    assert updated[0].card_meta == {"salary": "24"}
-    assert "detail" not in updated[0].card_meta
-
-
-def test_attach_ability_merges_price_into_detail():
+    # test_attach_ability_merges_price_into_detail
     cards = [
         PlayerCard(spid=1, name="부카요 사카", season="HG", strong=1, price=100, photo_url=None, card_meta={"salary": "24"}),
         PlayerCard(spid=1, name="부카요 사카", season="HG", strong=2, price=200, photo_url=None, card_meta={"salary": "24"}),
@@ -389,6 +354,59 @@ def test_attach_ability_merges_price_into_detail():
     assert updated[0].card_meta["detail"]["career"][0]["club"] == "아스널"
     assert updated[0].card_meta["detail"]["club_career"][0]["club"] == "아스널"
     assert "detail" not in updated[1].card_meta
+    # test_merge_stored_details_attaches_without_list_html
+    row = PlayerRow(
+        spid=1,
+        name="부카요 사카",
+        season="HG",
+        strong=1,
+        price=100,
+        photo_url=None,
+        card_meta={"salary": "24"},
+        crawled_at=datetime(2026, 10, 17, tzinfo=timezone.utc),
+    )
+
+    def fetch(spid, strong):
+        return ABILITY_HTML
+
+    def fetch_price(spid, strong):
+        return PRICE_HTML
+
+    def fetch_info(spid, strong):
+        return INFO_HTML
+
+    updated, failed = merge_stored_details(
+        [row],
+        1,
+        fetch,
+        fetch_price=fetch_price,
+        fetch_info=fetch_info,
+    )
+    assert failed == ()
+    assert updated[0].crawled_at == row.crawled_at
+    assert updated[0].card_meta["salary"] == "24"
+    assert updated[0].card_meta["detail"]["career"][0]["club"] == "아스널"
+    assert len(updated[0].card_meta["detail"]["price"]["points"]) == 3
+
+
+def test_attach_ability_keeps_card_when_fetch_fails():
+    cards = [
+        PlayerCard(spid=9, name="사카", season=None, strong=3, price=1, photo_url=None, card_meta={"salary": "24"}),
+    ]
+
+    def fetch(spid, strong):
+        raise CrawlError(f"spid {spid} strong {strong} 실패")
+
+    updated, failed = attach_ability(
+        cards,
+        3,
+        fetch,
+        fetch_price=fetch,
+        fetch_info=fetch,
+    )
+    assert failed == (9,)
+    assert updated[0].card_meta == {"salary": "24"}
+    assert "detail" not in updated[0].card_meta
 
 
 def test_attach_ability_keeps_partial_detail(caplog):
@@ -444,41 +462,6 @@ def test_attach_ability_marks_failed_when_every_source_fails():
     assert failed == (9,)
     assert updated[0].card_meta == {"salary": "24"}
     assert "detail" not in updated[0].card_meta
-
-
-def test_merge_stored_details_attaches_without_list_html():
-    row = PlayerRow(
-        spid=1,
-        name="부카요 사카",
-        season="HG",
-        strong=1,
-        price=100,
-        photo_url=None,
-        card_meta={"salary": "24"},
-        crawled_at=datetime(2026, 10, 17, tzinfo=timezone.utc),
-    )
-
-    def fetch(spid, strong):
-        return ABILITY_HTML
-
-    def fetch_price(spid, strong):
-        return PRICE_HTML
-
-    def fetch_info(spid, strong):
-        return INFO_HTML
-
-    updated, failed = merge_stored_details(
-        [row],
-        1,
-        fetch,
-        fetch_price=fetch_price,
-        fetch_info=fetch_info,
-    )
-    assert failed == ()
-    assert updated[0].crawled_at == row.crawled_at
-    assert updated[0].card_meta["salary"] == "24"
-    assert updated[0].card_meta["detail"]["career"][0]["club"] == "아스널"
-    assert len(updated[0].card_meta["detail"]["price"]["points"]) == 3
 
 
 def test_player_detail_view_without_detail_is_none():

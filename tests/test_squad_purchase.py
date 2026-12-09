@@ -5,10 +5,15 @@ from app.datacenter.routes import datacenter_squad_purchase
 from app.squad_purchase import SquadPurchaseError, _player_image_url, analyze_squad, judge_purchase, parse_feed_id
 
 
-def test_feed_id_rejects_unsafe_input():
+def test_feed_id_and_official_thumb_reject_untrusted_input():
+    # test_feed_id_rejects_unsafe_input
     with pytest.raises(SquadPurchaseError):
         parse_feed_id("https://example.com/feed")
     assert parse_feed_id(" 8BHPL9G8K70X8XR ") == "8BHPL9G8K70X8XR"
+    # test_official_squad_thumb_is_used_without_untrusted_urls
+    assert _player_image_url({"thumb": "/playersAction/p200389_26.png?rd=202612040400"}) == "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/playersAction/p200389_26.png"
+    assert _player_image_url({"thumb": "https://example.com/image.png"}) is None
+    assert _player_image_url({"thumb": "/playersAction/../private.png"}) is None
 
 
 def test_purchase_judgment_requires_history():
@@ -17,12 +22,6 @@ def test_purchase_judgment_requires_history():
     rising = [{"value": value} for value in [100, 105, 110, 115, 120, 130]]
     assert judge_purchase(100, falling)[0] == "지금 검토"
     assert judge_purchase(130, rising)[0] == "1~3일 관망"
-
-
-def test_official_squad_thumb_is_used_without_untrusted_urls():
-    assert _player_image_url({"thumb": "/playersAction/p200389_26.png?rd=202612040400"}) == "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/playersAction/p200389_26.png"
-    assert _player_image_url({"thumb": "https://example.com/image.png"}) is None
-    assert _player_image_url({"thumb": "/playersAction/../private.png"}) is None
 
 
 def test_squad_excludes_bench_and_renders_result(monkeypatch):

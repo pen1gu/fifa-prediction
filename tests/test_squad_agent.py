@@ -32,7 +32,8 @@ def test_report_records_new_buy_signal_and_budget_crossing():
     assert next_check == now + timedelta(hours=6)
 
 
-def test_owned_player_alerts_on_selected_creator_down_opinion():
+def test_creator_opinion_alerts_owned_and_waits_interested():
+    # test_owned_player_alerts_on_selected_creator_down_opinion
     now = datetime(2026, 12, 4, tzinfo=timezone.utc)
     card = SimpleNamespace(spid=123, name="테스트 선수", season="TEST", role="ST", strong=5, price=90, verdict="지금 검토", reason="낮은 가격대", change_pct=-7.0)
     result = {"name": "스쿼드", "formation": "4-3-3", "cards": [card], "total_price": 90, "priced_count": 1, "buy_count": 1, "wait_count": 0}
@@ -50,9 +51,7 @@ def test_owned_player_alerts_on_selected_creator_down_opinion():
     filtered, _ = squad_agent.build_report(result, None, None, [], [quote], now=now, previous=other_creator)
     assert filtered["cards"][0]["recommendation"] == "보유 점검"
     assert not filtered["alert_events"]
-
-
-def test_interested_player_waits_when_creator_opinion_is_negative():
+    # test_interested_player_waits_when_creator_opinion_is_negative
     recommendation, reason = squad_agent._recommendation(False, "지금 검토", [{"type": "유튜버 의견", "direction": "down"}])
     assert recommendation == "구매 관망"
     assert "하락 의견" in reason

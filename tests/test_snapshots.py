@@ -31,19 +31,16 @@ def _json(name: str):
     return json.loads(_text(name))
 
 
-def test_parse_season_meta_reads_class_name_and_image():
+def test_parse_season_and_spid_meta():
+    # test_parse_season_meta_reads_class_name_and_image
     seasons = parse_season_meta(_json("seasonid.json"))
     assert seasons[0].season_id == 864
     assert seasons[0].class_name == "TK (Team Korea)"
     assert seasons[0].season_img.endswith("tk.png")
-
-
-def test_parse_season_meta_raises_without_class_name():
+    # test_parse_season_meta_raises_without_class_name
     with pytest.raises(CrawlError):
         parse_season_meta([{"seasonId": 864}])
-
-
-def test_parse_spid_meta_uses_first_three_digits_as_season():
+    # test_parse_spid_meta_uses_first_three_digits_as_season
     cards = parse_spid_meta(_json("spid.json"))
     son = next(card for card in cards if card.name == "손흥민")
     assert son.spid == 864200104
@@ -52,7 +49,8 @@ def test_parse_spid_meta_uses_first_three_digits_as_season():
     assert icon.season_id == 100
 
 
-def test_parse_notice_list_reads_first_page_links_only():
+def test_parse_notice_list_and_article():
+    # test_parse_notice_list_reads_first_page_links_only
     notices = parse_notice_list(_text("notice_list.html"))
     assert [item["title"] for item in notices] == [
         "[원스토어] 포인트백 안내",
@@ -61,9 +59,7 @@ def test_parse_notice_list_reads_first_page_links_only():
     assert notices[0]["source_url"] == "https://fconline.nexon.com/news/notice/view?n4ArticleSN=6360"
     assert notices[1]["source_url"] == "https://fconline.nexon.com/news/notice/view?n4ArticleSN=6356"
     assert all("n4articlesn=1" not in item["source_url"] for item in notices)
-
-
-def test_parse_notice_article_reads_date_and_body_without_style():
+    # test_parse_notice_article_reads_date_and_body_without_style
     parsed = parse_notice_article(_text("notice_view.html"))
     assert parsed["title"] == "[원스토어] 포인트백 안내"
     assert parsed["posted_at"] == datetime(2026, 11, 7, tzinfo=ZoneInfo("Asia/Seoul"))
@@ -72,16 +68,15 @@ def test_parse_notice_article_reads_date_and_body_without_style():
     assert parsed["images"] == ["https://file.nexon.com/NxFile/Download/FileDownloader.aspx?oidFile=1"]
 
 
-def test_next_notice_slot_uses_kst_hours():
+def test_notice_slot_and_should_fetch():
+    # test_next_notice_slot_uses_kst_hours
     assert next_notice_slot(datetime(2026, 11, 7, 5, 59, tzinfo=KST)) == datetime(2026, 11, 7, 6, tzinfo=KST)
     assert next_notice_slot(datetime(2026, 11, 7, 6, tzinfo=KST)) == datetime(2026, 11, 7, 12, tzinfo=KST)
     assert next_notice_slot(datetime(2026, 11, 7, 18, tzinfo=KST)) == datetime(2026, 11, 8, 0, tzinfo=KST)
     assert next_notice_slot(datetime(2026, 11, 7, 23, 30, tzinfo=KST)) == datetime(2026, 11, 8, 0, tzinfo=KST)
     midnight_utc = datetime(2026, 11, 6, 15, tzinfo=timezone.utc)
     assert next_notice_slot(midnight_utc) == datetime(2026, 11, 7, 6, tzinfo=KST)
-
-
-def test_notice_should_fetch_skips_only_before_the_slot():
+    # test_notice_should_fetch_skips_only_before_the_slot
     slot = datetime(2026, 11, 7, 18, tzinfo=KST)
     assert notice_should_fetch(None, datetime(2026, 11, 7, 1, tzinfo=KST)) is True
     assert notice_should_fetch(slot, datetime(2026, 11, 7, 17, 59, tzinfo=KST)) is False
@@ -134,15 +129,14 @@ def test_parse_daily_record_table_and_match_query():
     assert "images" not in parsed["sections"][0]["columns"]
 
 
-def test_parse_match_record_uses_latest_value():
+def test_parse_match_record():
+    # test_parse_match_record_uses_latest_value
     parsed = parse_match_record(_json("match_record.json"))
     assert parsed["rows"][0] == {"항목": "평균 골 수", "값": "2.8574", "images": []}
     assert all(row["images"] == [] for row in parsed["rows"])
     assert parsed["rows"][-1]["항목"] == "평균 평점"
     assert len(parsed["rows"]) == 42
-
-
-def test_parse_match_record_raises_when_series_length_differs():
+    # test_parse_match_record_raises_when_series_length_differs
     payload = _json("match_record.json")
     payload["avggoaltot"] = payload["avggoaltot"][:-1]
     with pytest.raises(CrawlError):
