@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-HOLD = "판단 보류"
+HOLD = "근거 부족"
 STRONG_UP = "강한 상승"
 UP = "상승"
 WEAK_UP = "약한 상승"
@@ -36,7 +36,7 @@ BASE_SCORES: dict[str, Decimal] = {
     "C-005": Decimal("-20"),
     "C-006": Decimal("-15"),
     "C-007": Decimal("15"),
-    "C-008": Decimal("0"),
+    "C-008": Decimal("2"),
     "A-001": Decimal("15"),
     "A-002": Decimal("-15"),
     "A-003": Decimal("10"),

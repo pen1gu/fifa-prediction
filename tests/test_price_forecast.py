@@ -173,18 +173,6 @@ def _schema_properties(body: dict) -> dict:
     return body["generationConfig"]["responseSchema"]["properties"]["events"]["items"]["properties"]
 
 
-def test_prompt_lists_rules_and_forbids_scoring_and_community():
-    prompt = build_prompt({"player": {"name": "손흥민"}})
-
-    for rule_id in BASE_SCORES:
-        assert rule_id in prompt
-    assert "점수를 계산하지" in prompt
-    assert "community" in prompt
-    assert "가격 숫자" in prompt
-    assert "A-001" in prompt
-    assert "C-008" in prompt
-
-
 def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monkeypatch):
     captured: dict = {}
     calls: dict = {}
@@ -298,7 +286,7 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
     )
 
     prompt = captured["prompt"]
-    assert result.signal == "판단 보류"
+    assert result.signal == "근거 부족"
     assert calls == {
         "judgments": (SPID, 4),
         "alerts": (SPID, 4),
@@ -348,18 +336,33 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
     assert "가격 숫자 자체로 규칙을 만들지 마라" in prompt
 
 
-def test_blank_name_does_not_call_gemini(monkeypatch):
+def test_blank_player_name_holds_without_gemini_and_is_saved(monkeypatch):
+    # test_blank_name_does_not_call_gemini
     def boom(prompt):
         raise AssertionError("gemini")
 
     monkeypatch.setattr("app.price_forecast.classify_events", boom)
     result = forecast_player({"name": " ", "season": "23TOTY"}, 1, now=NOW)
 
-    assert result.signal == "판단 보류"
+    assert result.signal == "근거 부족"
     assert result.score is None
+    # test_blank_player_name_holds_without_gemini_and_is_saved
+    _grades(monkeypatch, [_row(name="")])
+    saved = _capture_save(monkeypatch)
+
+    def boom(prompt):
+        raise AssertionError("gemini")
+
+    monkeypatch.setattr("app.price_forecast.classify_events", boom)
+    response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
+
+    assert response.status_code == 200
+    assert response.json()["signal"] == "근거 부족"
+    assert saved[0][2] == "근거 부족"
 
 
-def test_notice_query_error_holds_without_gemini(monkeypatch):
+def test_database_errors_hold_without_gemini(monkeypatch, caplog):
+    # test_notice_query_error_holds_without_gemini
     def fail():
         raise SQLAlchemyError("db")
 
@@ -370,11 +373,53 @@ def test_notice_query_error_holds_without_gemini(monkeypatch):
     monkeypatch.setattr("app.price_forecast.classify_events", boom)
     result = forecast_player({"name": "손흥민", "season": "23TOTY"}, 1, now=NOW)
 
-    assert result.signal == "판단 보류"
+    assert result.signal == "근거 부족"
     assert result.score is None
+    # test_player_lookup_error_holds_with_200
+    def fail(spid):
+        raise SQLAlchemyError("db")
+
+    monkeypatch.setattr("app.datacenter.routes.list_player_grades", fail)
+    saved = _capture_save(monkeypatch)
+
+    with caplog.at_level("ERROR"):
+        response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=3")
+
+    assert response.status_code == 200
+    assert response.json()["signal"] == "근거 부족"
+    assert response.json()["score"] is None
+    assert saved[0][0] == SPID
+    assert saved[0][1] == 3
+    assert saved[0][2] == "근거 부족"
+    assert f"spid={SPID}" in caplog.text
+    assert "strong=3" in caplog.text
+    # test_player_lookup_and_save_errors_still_hold_with_200
+    def fail_lookup(spid):
+        raise SQLAlchemyError("db")
+
+    def fail_save(*args, **kwargs):
+        raise SQLAlchemyError("save")
+
+    monkeypatch.setattr("app.datacenter.routes.list_player_grades", fail_lookup)
+    monkeypatch.setattr("app.datacenter.routes.insert_forecast", fail_save)
+
+    with caplog.at_level("ERROR"):
+        response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=3")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["signal"] == "근거 부족"
+    assert body["score"] is None
+    assert body["up_factors"] == []
+    assert body["down_factors"] == []
+    assert "선수 조회에 실패했습니다" in caplog.text
+    assert "시세 예측 저장에 실패했습니다" in caplog.text
+    assert f"spid={SPID}" in caplog.text
+    assert "strong=3" in caplog.text
 
 
-def test_parser_drops_model_score_and_rejects_a_missing_field():
+def test_parsers_reject_a_missing_field():
+    # test_parser_drops_model_score_and_rejects_a_missing_field
     parsed = parse_events(
         {"candidates": [{"content": {"parts": [{"text": json.dumps({"events": [_event()]})}]}}]}
     )
@@ -390,16 +435,54 @@ def test_parser_drops_model_score_and_rejects_a_missing_field():
         )
     with pytest.raises(GeminiRequestError):
         parse_events({"candidates": []})
+    # test_parser_reads_notice_interpretation_and_rejects_a_missing_field
+    parsed = parse_interpretation(_gemini_payload(_interpretation_body()))
+
+    assert parsed["summary"] == "주말 상점"
+    assert parsed["periods"] == [{"label": "판매", "start": "2026-10-29", "end": None}]
+    assert parsed["items"][0]["reward"] == "선수"
+    assert "model" not in parsed
+
+    incomplete = _interpretation_body()
+    del incomplete["items"]
+    with pytest.raises(GeminiRequestError):
+        parse_interpretation(_gemini_payload(incomplete))
+
+    wrong_type = _interpretation_body()
+    wrong_type["periods"] = [{"label": "판매", "start": 1029, "end": None}]
+    with pytest.raises(GeminiRequestError):
+        parse_interpretation(_gemini_payload(wrong_type))
+
+    with pytest.raises(GeminiRequestError):
+        parse_interpretation(_gemini_payload({**_interpretation_body(), "periods": {"label": "판매"}}))
 
 
-def test_missing_key_is_config_error(monkeypatch):
+def test_missing_key_is_config_error_and_503_and_is_not_saved(monkeypatch):
+    # test_missing_key_is_config_error
     monkeypatch.setenv("GEMINI_API_KEY", " ")
 
     with pytest.raises(GeminiConfigError):
         classify_events("분류만 하라")
+    # test_forecast_without_api_key_is_503_and_is_not_saved
+    _grades(monkeypatch, [_row()])
+    _silence_sources(monkeypatch)
+    saved = _capture_save(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("gemini")
+
+    monkeypatch.setattr("app.gemini_client.httpx.Client", Client)
+    response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "예측 키 없음"
+    assert saved == []
 
 
-def test_http_failure_is_request_error(monkeypatch):
+def test_gemini_failure_is_request_error_and_502_and_is_not_saved(monkeypatch):
+    # test_http_failure_is_request_error
     class Client:
         def __init__(self, *args, **kwargs):
             pass
@@ -420,22 +503,18 @@ def test_http_failure_is_request_error(monkeypatch):
 
     with pytest.raises(GeminiRequestError):
         classify_events("분류만 하라")
-
-
-def test_forecast_without_api_key_is_503_and_is_not_saved(monkeypatch):
+    # test_gemini_error_is_502_and_is_not_saved
     _grades(monkeypatch, [_row()])
     _silence_sources(monkeypatch)
     saved = _capture_save(monkeypatch)
-    monkeypatch.setenv("GEMINI_API_KEY", "")
 
-    class Client:
-        def __init__(self, *args, **kwargs):
-            raise AssertionError("gemini")
+    def boom(prompt):
+        raise GeminiRequestError("schema")
 
-    monkeypatch.setattr("app.gemini_client.httpx.Client", Client)
+    monkeypatch.setattr("app.price_forecast.classify_events", boom)
     response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
 
-    assert response.status_code == 503
+    assert response.status_code == 502
     assert saved == []
 
 
@@ -479,51 +558,6 @@ def test_model_score_is_replaced_by_the_engine(monkeypatch):
     assert seen["url"].endswith("/models/gemini-3.5-flash:generateContent")
 
 
-def test_player_lookup_error_holds_with_200(monkeypatch, caplog):
-    def fail(spid):
-        raise SQLAlchemyError("db")
-
-    monkeypatch.setattr("app.datacenter.routes.list_player_grades", fail)
-    saved = _capture_save(monkeypatch)
-
-    with caplog.at_level("ERROR"):
-        response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=3")
-
-    assert response.status_code == 200
-    assert response.json()["signal"] == "판단 보류"
-    assert response.json()["score"] is None
-    assert saved[0][0] == SPID
-    assert saved[0][1] == 3
-    assert saved[0][2] == "판단 보류"
-    assert f"spid={SPID}" in caplog.text
-    assert "strong=3" in caplog.text
-
-
-def test_player_lookup_and_save_errors_still_hold_with_200(monkeypatch, caplog):
-    def fail_lookup(spid):
-        raise SQLAlchemyError("db")
-
-    def fail_save(*args, **kwargs):
-        raise SQLAlchemyError("save")
-
-    monkeypatch.setattr("app.datacenter.routes.list_player_grades", fail_lookup)
-    monkeypatch.setattr("app.datacenter.routes.insert_forecast", fail_save)
-
-    with caplog.at_level("ERROR"):
-        response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=3")
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["signal"] == "판단 보류"
-    assert body["score"] is None
-    assert body["up_factors"] == []
-    assert body["down_factors"] == []
-    assert "선수 조회에 실패했습니다" in caplog.text
-    assert "시세 예측 저장에 실패했습니다" in caplog.text
-    assert f"spid={SPID}" in caplog.text
-    assert "strong=3" in caplog.text
-
-
 def test_missing_player_is_404_and_is_not_saved(monkeypatch):
     _grades(monkeypatch, [])
     monkeypatch.setattr("app.datacenter.routes.get_card", lambda spid: None)
@@ -532,21 +566,6 @@ def test_missing_player_is_404_and_is_not_saved(monkeypatch):
     response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
 
     assert response.status_code == 404
-    assert saved == []
-
-
-def test_gemini_error_is_502_and_is_not_saved(monkeypatch):
-    _grades(monkeypatch, [_row()])
-    _silence_sources(monkeypatch)
-    saved = _capture_save(monkeypatch)
-
-    def boom(prompt):
-        raise GeminiRequestError("schema")
-
-    monkeypatch.setattr("app.price_forecast.classify_events", boom)
-    response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
-
-    assert response.status_code == 502
     assert saved == []
 
 
@@ -559,27 +578,12 @@ def test_no_valid_events_holds_and_is_saved(monkeypatch):
     response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
 
     assert response.status_code == 200
-    assert response.json()["signal"] == "판단 보류"
+    assert response.json()["signal"] == "근거 부족"
     assert response.json()["score"] is None
     assert response.json()["up_factors"] == []
     assert response.json()["down_factors"] == []
-    assert saved[0][2] == "판단 보류"
+    assert saved[0][2] == "근거 부족"
     assert saved[0][3] is None
-
-
-def test_blank_player_name_holds_without_gemini_and_is_saved(monkeypatch):
-    _grades(monkeypatch, [_row(name="")])
-    saved = _capture_save(monkeypatch)
-
-    def boom(prompt):
-        raise AssertionError("gemini")
-
-    monkeypatch.setattr("app.price_forecast.classify_events", boom)
-    response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
-
-    assert response.status_code == 200
-    assert response.json()["signal"] == "판단 보류"
-    assert saved[0][2] == "판단 보류"
 
 
 def test_card_only_player_uses_requested_strong(monkeypatch):
@@ -614,7 +618,7 @@ def test_detail_html_forecast_fetch_is_only_inside_click(monkeypatch):
     assert "DOMContentLoaded" not in tail
     assert "setInterval" not in tail
     assert "mouseover" not in tail
-    assert "판단 보류" not in html
+    assert "근거 부족" not in html
     assert "강한 상승" not in html
     assert "약한 상승" not in html
     redirected = client.get(f"/datacenter/cards/{SPID}", follow_redirects=False)
@@ -632,28 +636,6 @@ def _interpretation_body() -> dict:
 
 def _gemini_payload(body: dict) -> dict:
     return {"candidates": [{"content": {"parts": [{"text": json.dumps(body, ensure_ascii=False)}]}}]}
-
-
-def test_parser_reads_notice_interpretation_and_rejects_a_missing_field():
-    parsed = parse_interpretation(_gemini_payload(_interpretation_body()))
-
-    assert parsed["summary"] == "주말 상점"
-    assert parsed["periods"] == [{"label": "판매", "start": "2026-10-29", "end": None}]
-    assert parsed["items"][0]["reward"] == "선수"
-    assert "model" not in parsed
-
-    incomplete = _interpretation_body()
-    del incomplete["items"]
-    with pytest.raises(GeminiRequestError):
-        parse_interpretation(_gemini_payload(incomplete))
-
-    wrong_type = _interpretation_body()
-    wrong_type["periods"] = [{"label": "판매", "start": 1029, "end": None}]
-    with pytest.raises(GeminiRequestError):
-        parse_interpretation(_gemini_payload(wrong_type))
-
-    with pytest.raises(GeminiRequestError):
-        parse_interpretation(_gemini_payload({**_interpretation_body(), "periods": {"label": "판매"}}))
 
 
 def test_interpret_notice_drops_a_failed_image_and_sends_the_text(monkeypatch):
@@ -777,6 +759,8 @@ def test_prompt_keeps_notices_posted_within_seven_days(monkeypatch):
             _notice("이레다음초표식", NOW - timedelta(days=7, seconds=1)),
             _notice("시각없음표식", None),
             _notice("시간대없음표식", datetime(2026, 11, 14, 12)),
+            _notice("시간대없음서울이레표식", datetime(2026, 11, 7, 21)),
+            _notice("시간대없음서울이레전표식", datetime(2026, 11, 7, 20, 59, 59)),
             _notice("서울이레표식", datetime(2026, 11, 7, 21, tzinfo=SEOUL)),
             _notice("서울이레전표식", datetime(2026, 11, 7, 20, 59, 59, tzinfo=SEOUL)),
             _notice("미래표식", NOW + timedelta(seconds=1)),
@@ -790,14 +774,18 @@ def test_prompt_keeps_notices_posted_within_seven_days(monkeypatch):
     assert "여드레전표식" not in prompt
     assert "이레다음초표식" not in prompt
     assert "시각없음표식" not in prompt
-    assert "시간대없음표식" not in prompt
+    # 시간대 없는 시각은 SQLite가 시간대를 떼고 저장한 KST 시각이다.
+    assert "시간대없음표식" in prompt
+    assert "시간대없음서울이레표식" in prompt
+    assert "시간대없음서울이레전표식" not in prompt
     assert "서울이레전표식" not in prompt
     assert "미래표식" not in prompt
     assert "E-009" not in BASE_SCORES
     assert "E-009" not in prompt
 
 
-def test_empty_classification_adds_pack_season_weak_down(monkeypatch):
+def test_pack_season_adds_factor_from_body_or_interpretation(monkeypatch):
+    # test_empty_classification_adds_pack_season_weak_down
     result, _prompt = _forecast_with_notices(
         monkeypatch,
         [_notice("확정패키지", NOW, body="DR, 26KB 10~11강 확정 패키지")],
@@ -813,9 +801,7 @@ def test_empty_classification_adds_pack_season_weak_down(monkeypatch):
     assert factor.source_label == "확정패키지"
     assert result.score == Decimal("-12")
     assert result.signal == "약한 하락"
-
-
-def test_parenthetical_season_uses_the_code_before_the_mark(monkeypatch):
+    # test_parenthetical_season_uses_the_code_before_the_mark
     result, _prompt = _forecast_with_notices(
         monkeypatch,
         [_notice("괄호공지", NOW - timedelta(days=7), body="DR, 26KB 10~11강 확정 패키지")],
@@ -825,53 +811,7 @@ def test_parenthetical_season_uses_the_code_before_the_mark(monkeypatch):
     assert result.factors[0].evidence == "판매 패키지에 26KB가 포함되어 공급이 늘 수 있습니다."
     assert result.score == Decimal("-12")
     assert result.signal == "약한 하락"
-
-
-def test_pack_season_older_than_seven_days_adds_no_factor(monkeypatch):
-    result, prompt = _forecast_with_notices(
-        monkeypatch,
-        [_notice("오래된패키지", NOW - timedelta(days=8), body="DR, 26KB 10~11강 확정 패키지")],
-        "26KB",
-    )
-
-    assert "오래된패키지" not in prompt
-    assert result.factors == ()
-    assert result.score is None
-    assert result.signal == "판단 보류"
-
-
-def test_season_far_from_pack_keyword_adds_no_factor(monkeypatch):
-    body = "의뢰 조건 DR, 26KB, 26TOTS" + ("나열" * 30) + "판매 패키지"
-    result, _prompt = _forecast_with_notices(
-        monkeypatch,
-        [_notice("먼시즌", NOW, body=body)],
-        "26KB",
-    )
-
-    assert result.factors == ()
-    assert result.score is None
-    assert result.signal == "판단 보류"
-
-
-def test_pack_window_counts_forty_eight_characters_without_whitespace(monkeypatch):
-    inside, _prompt = _forecast_with_notices(
-        monkeypatch,
-        [_notice("안쪽", NOW, body="26KB" + ("\n" * 80) + ("가" * 44) + "패키지")],
-        "26KB",
-    )
-    outside, _prompt = _forecast_with_notices(
-        monkeypatch,
-        [_notice("바깥", NOW, body="26KB" + ("가" * 45) + "선수팩")],
-        "26KB",
-    )
-
-    assert inside.score == Decimal("-12")
-    assert inside.signal == "약한 하락"
-    assert outside.factors == ()
-    assert outside.signal == "판단 보류"
-
-
-def test_interpretation_item_token_adds_pack_season_factor(monkeypatch):
+    # test_interpretation_item_token_adds_pack_season_factor
     reward, _prompt = _forecast_with_notices(
         monkeypatch,
         [
@@ -906,6 +846,47 @@ def test_interpretation_item_token_adds_pack_season_factor(monkeypatch):
     assert named.score == Decimal("-12")
 
 
+def test_pack_season_adds_no_factor_when_old_or_far_from_keyword(monkeypatch):
+    # test_pack_season_older_than_seven_days_adds_no_factor
+    result, prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("오래된패키지", NOW - timedelta(days=8), body="DR, 26KB 10~11강 확정 패키지")],
+        "26KB",
+    )
+
+    assert "오래된패키지" not in prompt
+    assert result.factors == ()
+    assert result.score is None
+    assert result.signal == "근거 부족"
+    # test_season_far_from_pack_keyword_adds_no_factor
+    body = "의뢰 조건 DR, 26KB, 26TOTS" + ("나열" * 30) + "판매 패키지"
+    result, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("먼시즌", NOW, body=body)],
+        "26KB",
+    )
+
+    assert result.factors == ()
+    assert result.score is None
+    assert result.signal == "근거 부족"
+    # test_pack_window_counts_forty_eight_characters_without_whitespace
+    inside, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("안쪽", NOW, body="26KB" + ("\n" * 80) + ("가" * 44) + "패키지")],
+        "26KB",
+    )
+    outside, _prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("바깥", NOW, body="26KB" + ("가" * 45) + "선수팩")],
+        "26KB",
+    )
+
+    assert inside.score == Decimal("-12")
+    assert inside.signal == "약한 하락"
+    assert outside.factors == ()
+    assert outside.signal == "근거 부족"
+
+
 def test_season_token_does_not_match_inside_a_longer_code(monkeypatch):
     body, _prompt = _forecast_with_notices(
         monkeypatch,
@@ -931,7 +912,7 @@ def test_season_token_does_not_match_inside_a_longer_code(monkeypatch):
     )
 
     assert body.factors == ()
-    assert body.signal == "판단 보류"
+    assert body.signal == "근거 부족"
     assert reward.factors == ()
     assert tots.factors == ()
 

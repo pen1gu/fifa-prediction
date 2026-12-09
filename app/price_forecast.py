@@ -2,6 +2,7 @@ import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -23,6 +24,7 @@ from app.forecast_rules import (
 )
 from app.gemini_client import classify_events
 
+_KST = ZoneInfo("Asia/Seoul")
 _NOTICE_LOOKBACK = timedelta(days=7)
 _MATERIAL_LIMIT = 3000
 _QUOTE_SUMMARY_LIMIT = 80
@@ -462,17 +464,23 @@ def _recent_quotes(quotes, now: datetime | None) -> list:
 
 
 def _recent_notices(notices, now: datetime) -> list:
-    # 시간대 없는 posted_at은 버리고, 절대 시각으로 최근 1주만 남긴다.
+    # SQLite는 시간대를 떼고 저장하므로 시간대 없는 posted_at은 크롤러가 쓴 KST 시각으로 읽는다.
     end = _absolute_utc(now)
     if end is None:
         return list(notices)
     begin = end - _NOTICE_LOOKBACK
     recent = []
     for row in notices:
-        posted = _absolute_utc(getattr(row, "posted_at", None))
+        posted = _posted_utc(getattr(row, "posted_at", None))
         if posted is not None and begin <= posted <= end:
             recent.append(row)
     return recent
+
+
+def _posted_utc(value: object) -> datetime | None:
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=_KST).astimezone(timezone.utc)
+    return _absolute_utc(value)
 
 
 def _absolute_utc(value: object) -> datetime | None:

@@ -326,7 +326,7 @@ def player_price_forecast(
     try:
         result = forecast_player(player, strong)
     except GeminiConfigError as exc:
-        raise HTTPException(status_code=503, detail="시세 예측 키가 없습니다.") from exc
+        raise HTTPException(status_code=503, detail="예측 키 없음") from exc
     except GeminiRequestError as exc:
         raise HTTPException(status_code=502, detail="시세 예측 분류에 실패했습니다.") from exc
     _save_forecast(spid, strong, result)
