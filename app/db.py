@@ -370,7 +370,7 @@ def list_datacenter_cards(
     strong: int = 1,
     sort: str = "price",
     order: str = "desc",
-) -> tuple[list[CardRow], int, int]:
+) -> tuple[list["CardRow"], int, int]:
     """카드 명단을 수집 여부 다음 sort로 SQL에서 페이지한다.
 
     total은 카드 전체 수, filtered는 이름 조건에 맞는 카드 수다.
