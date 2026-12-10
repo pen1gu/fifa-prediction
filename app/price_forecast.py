@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.crawler import CrawlError, fetch_player_price, parse_player_price
 from app.db import (
     list_forecasts,
     list_notices,
@@ -28,6 +29,7 @@ _KST = ZoneInfo("Asia/Seoul")
 _NOTICE_LOOKBACK = timedelta(days=7)
 _MATERIAL_LIMIT = 3000
 _QUOTE_SUMMARY_LIMIT = 80
+_PRICE_POINT_LIMIT = 30
 _PACK_TEXT_WINDOW = 48
 _PACK_SEASON_SCORE = Decimal("-12")
 _PACK_KEYWORDS = ("패키지", "선수팩")
@@ -51,6 +53,10 @@ _RULE_MEANINGS = {
     "E-006": "고강화 카드 대량 공급",
     "E-007": "이벤트로 특정 선수 수요 증가",
     "E-008": "거래 제한·이적시장 정책 변경. 점수는 엔진이 0으로 두므로 분류만 한다.",
+    "E-010": "빠칭코·크리스탈 상점 선수 공급(일시 하락)",
+    "E-011": "BP가 주가 되는 패키지(금고) 신규 출시(상승)",
+    "E-012": "BP 없이 선수팩이 주가 되는 패키지 신규 출시(하락)",
+    "E-013": "신규 클래스·EVO·신규 특성 출시로 수요가 대상 카드로 옮겨감(대상 밖 하락)",
     "C-001": "강력 추천",
     "C-002": "긍정",
     "C-003": "성능 소개",
@@ -79,10 +85,14 @@ def build_prompt(context: dict) -> str:
 - 분류 축은 성능, 메타, 시즌 공급, 카드 공급, 강화 이벤트, BP·구매력, 크리에이터 평가, 사용률, 대체 선수다.
 - 사용률은 직접 수요가 아니다. 사용률과 랭커 증감은 A 규칙으로만 분류한다.
 - 사용률·랭커 증감 시계열이 없으면 A-001부터 A-006을 만들지 마라. 현재값 하나, 최고값, 최저값은 증감 시계열이 아니다.
-- 선수, 시즌, 강화를 특정할 수 없으면 그 항목을 빼거나 relevance를 none으로 둬라.
+- 선수, 시즌, 강화를 특정할 수 없으면 그 항목을 빼거나 relevance를 none으로 둬라. 단, E-010부터 E-013은 아래 시장 공급 규칙을 따른다.
 - 확인되지 않은 출처, 루머, 커뮤니티 글은 항목으로 만들지 마라. source_tier에 community와 unknown을 쓰지 마라.
 - 방향 없이 이름만 나온 단순 언급은 C-008이다.
-- 가격 숫자 자체로 규칙을 만들지 마라.
+- prices는 이 선수·강화의 최근 일별 시세(BP)다. 방향을 읽는 맥락이며, 가격 숫자 하나로 규칙을 만들지 말고 공지·이벤트와 맞을 때만 기존 rule_id의 보조 근거로 써라.
+- 빠칭코나 크리스탈 상점이 공지나 talk_events에 나오면 선수가 시장에 풀린다. E-010이다.
+- 금고는 BP가 주 보상인 패키지(BP 패키지, BP 상자, BP 카드)다. 새 패키지의 주 보상이 BP면 E-011, BP 없이 선수팩이 주면 E-012다.
+- 신규 클래스, EVO, 신규 특성 상향이 나오면 수요가 대상 카드로 옮겨간다. 이 선수의 시즌이 대상이거나 재료면 E-007(direct), 아니면 E-013이다.
+- E-010부터 E-013은 시장 전체 공급 사건이다. 이 선수의 시즌을 직접 말하면 relevance는 direct, 아니면 market이다. 이 네 규칙에는 none을 쓰지 마라. market은 이 네 규칙에만 쓴다.
 - 팀컬러·비교 선수는 공지·발언과 맞을 때 N-007, N-008, C-006 근거로 쓸 수 있다.
 - 공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. 해석에 없는 규칙을 만들지 마라.
 - 시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), 과거 예측은 맥락이며 그 자체로 새 규칙을 만들지 마라.
@@ -95,10 +105,10 @@ def build_prompt(context: dict) -> str:
 
 허용 source_tier: official, api, famous_creator, general_creator
 허용 influence: very_high, high, normal, low
-허용 relevance: direct, same_player_season, other_season, similar, none
+허용 relevance: direct, same_player_season, other_season, similar, market, none
 
 공식 공지는 official, API 원문은 api, 잘 알려진 유튜버는 famous_creator, 그 밖 확인된 크리에이터는 general_creator다.
-direct는 이 선수·이 시즌·이 강화, same_player_season은 같은 선수와 시즌이되 강화가 불분명한 경우, other_season은 같은 선수의 다른 시즌, similar는 대체에 가까운 다른 선수, none은 특정할 수 없는 경우다.
+direct는 이 선수·이 시즌·이 강화, same_player_season은 같은 선수와 시즌이되 강화가 불분명한 경우, other_season은 같은 선수의 다른 시즌, similar는 대체에 가까운 다른 선수, market은 시장 전체 공급 사건, none은 특정할 수 없는 경우다.
 
 출력은 events 배열뿐이다. 각 항목의 필드는 rule_id, incident_key, source_tier, influence, relevance, observed_at, valid_until, effective_at, is_ad, evidence, source_label이다.
 evidence는 근거가 된 문장이고, source_label은 공지 제목이나 채널 이름이다.
@@ -130,27 +140,41 @@ def forecast_player(player: dict, strong: int, *, now: datetime | None = None) -
     except SQLAlchemyError:
         # 공지·발언·시세 맥락을 읽지 못하면 분류하지 않고 판단을 보류한다.
         return hold_forecast()
-    classified = classify_events(
-        build_prompt(
-            _context(
-                player,
-                strong,
-                notices,
-                quotes,
-                talk_events,
-                judgments,
-                alerts,
-                past_forecasts,
-                moment,
-            )
-        )
+    context = _context(
+        player,
+        strong,
+        notices,
+        quotes,
+        talk_events,
+        judgments,
+        alerts,
+        past_forecasts,
+        moment,
     )
+    context["prices"] = _price_material(player, strong)
+    classified = classify_events(build_prompt(context))
     result = score_events(classified, player_name=name, season=season, now=moment)
     # 최근 1주 판매 패키지에 요청 시즌이 있으면 공급 증가로 -12를 더한다.
     factor = _pack_season_factor(notices, season)
     if factor is None:
         return result
     return add_factor(result, factor)
+
+
+def _price_material(player: dict, strong: int) -> list[dict]:
+    # 데이터센터 시세 그래프를 바로 읽고, 실패하면 저장된 시세를 쓴다.
+    points: object = player.get("price_points")
+    spid = _spid(player)
+    if spid is not None:
+        try:
+            points = parse_player_price(fetch_player_price(spid, strong))["points"]
+        except CrawlError:
+            pass
+    rows = []
+    for point in points if isinstance(points, list) else []:
+        if isinstance(point, dict) and isinstance(point.get("label"), str) and _int_number(point.get("value")) is not None:
+            rows.append({"date": point["label"], "bp": _int_number(point["value"])})
+    return rows[-_PRICE_POINT_LIMIT:]
 
 
 def _label(player: dict, key: str) -> str:

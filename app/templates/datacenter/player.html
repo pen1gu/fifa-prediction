@@ -400,23 +400,39 @@
                         var signal = document.createElement("p");
                         signal.className = "dc-forecast-signal";
                         signal.textContent = body.signal || "";
+                        result.appendChild(signal);
+                        if (body.score == null) {
+                            return;
+                        }
                         var score = document.createElement("p");
                         score.className = "dc-forecast-score";
-                        score.textContent = "종합 점수 " + (body.score == null ? "-" : body.score);
-                        result.appendChild(signal);
+                        score.textContent = "종합 점수 " + body.score;
                         result.appendChild(score);
                         appendFactors("상승 요인", body.up_factors);
                         appendFactors("하락 요인", body.down_factors);
                     }
 
                     function appendFactors(title, factors) {
+                        if (!factors || !factors.length) {
+                            return;
+                        }
                         var heading = document.createElement("h2");
                         heading.textContent = title;
                         var list = document.createElement("ul");
                         list.className = "dc-forecast-factors";
-                        (factors || []).forEach(function (factor) {
+                        factors.forEach(function (factor) {
                             var item = document.createElement("li");
-                            item.textContent = factor.rule_id + " " + factor.score + " · 출처 " + (factor.source_label || "") + " · " + (factor.evidence || "");
+                            var score = String(factor.score);
+                            item.textContent = (factor.label || factor.rule_id) + " " + (score.charAt(0) === "-" ? score : "+" + score);
+                            if (factor.source_label) {
+                                var source = document.createElement("span");
+                                source.className = "dc-forecast-source";
+                                source.textContent = factor.source_label;
+                                item.appendChild(source);
+                            }
+                            if (factor.evidence) {
+                                item.title = factor.evidence;
+                            }
                             list.appendChild(item);
                         });
                         result.appendChild(heading);

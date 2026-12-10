@@ -29,6 +29,10 @@ BASE_SCORES: dict[str, Decimal] = {
     "E-006": Decimal("-25"),
     "E-007": Decimal("20"),
     "E-008": Decimal("0"),
+    "E-010": Decimal("-15"),
+    "E-011": Decimal("15"),
+    "E-012": Decimal("-15"),
+    "E-013": Decimal("-10"),
     "C-001": Decimal("20"),
     "C-002": Decimal("10"),
     "C-003": Decimal("15"),
@@ -66,7 +70,49 @@ RELEVANCE_WEIGHTS: dict[str, Decimal] = {
     "same_player_season": Decimal("0.8"),
     "other_season": Decimal("0.5"),
     "similar": Decimal("0.3"),
+    "market": Decimal("0.6"),
     "none": Decimal("0"),
+}
+
+MARKET_RULES = frozenset({"E-010", "E-011", "E-012", "E-013"})
+
+RULE_LABELS: dict[str, str] = {
+    "N-001": "성능 상향",
+    "N-002": "성능 하향",
+    "N-003": "유리한 메타",
+    "N-004": "불리한 메타",
+    "N-005": "시즌 공급 종료",
+    "N-006": "상위 시즌 출시",
+    "N-007": "활용 가치 증가",
+    "N-008": "활용 가치 감소",
+    "N-009": "점검",
+    "E-001": "시즌 팩 대량 공급",
+    "E-002": "시즌 팩 공급 감소",
+    "E-003": "강화 재료 수요",
+    "E-004": "강화 재료 공급",
+    "E-005": "BP 지급",
+    "E-006": "고강화 카드 공급",
+    "E-007": "이벤트 수요",
+    "E-008": "거래 정책 변경",
+    "E-009": "패키지 시즌 공급",
+    "E-010": "빠칭코·크리스탈 상점 공급",
+    "E-011": "BP 패키지 출시",
+    "E-012": "선수팩 패키지 출시",
+    "E-013": "신규 클래스·EVO 출시",
+    "C-001": "유튜버 강력 추천",
+    "C-002": "유튜버 긍정",
+    "C-003": "유튜버 성능 소개",
+    "C-004": "유튜버 부정",
+    "C-005": "유튜버 구매 비추천",
+    "C-006": "유튜버 대체 선수 추천",
+    "C-007": "유튜버 가성비 강조",
+    "C-008": "유튜버 언급",
+    "A-001": "사용률 증가",
+    "A-002": "사용률 감소",
+    "A-003": "경기 성과 개선",
+    "A-004": "경기 성과 악화",
+    "A-005": "랭커 사용률 증가",
+    "A-006": "랭커 사용률 감소",
 }
 
 _OFFICIAL_TIERS = frozenset({"official", "api"})
@@ -172,6 +218,11 @@ def _score_event(raw: object, now: datetime) -> _ScoredEvent | None:
     influence_name = raw.get("influence")
     relevance_name = raw.get("relevance")
     if not all(isinstance(value, str) for value in (rule_id, incident_key, source_tier, influence_name, relevance_name)):
+        return None
+    # 시장 전체 공급 사건은 선수를 특정하지 않아도 market으로 센다. 다른 규칙에는 market을 쓰지 않는다.
+    if rule_id in MARKET_RULES and relevance_name == "none":
+        relevance_name = "market"
+    if relevance_name == "market" and rule_id not in MARKET_RULES:
         return None
     base = BASE_SCORES.get(rule_id)
     source_weight = SOURCE_WEIGHTS.get(source_tier)

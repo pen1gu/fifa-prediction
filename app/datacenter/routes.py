@@ -1,4 +1,5 @@
 import logging
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -46,8 +47,8 @@ from app.db import (
     list_talk_events,
     list_talk_quotes,
 )
-from app.forecast_rules import ForecastResult, decimal_text, hold_forecast
-from app.gemini_client import GeminiConfigError, GeminiRequestError
+from app.forecast_rules import HOLD, RULE_LABELS, ForecastResult, decimal_text, hold_forecast
+from app.gemini_client import GeminiBusyError, GeminiConfigError, GeminiQuotaError, GeminiRequestError
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
 from app.snapshots import PRICE_WATCH_INTERVAL, format_kst
@@ -55,6 +56,8 @@ from app.squad_agent import format_eok, parse_goal, refresh_plan, set_plan_prefe
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
 
 logger = logging.getLogger(__name__)
+_FORECAST_TTL = 600.0
+_forecast_cache: dict[tuple[int, int], tuple[float, dict]] = {}
 router = APIRouter()
 templates = Jinja2Templates(
     directory=str(Path(__file__).resolve().parent.parent / "templates")
@@ -311,26 +314,36 @@ def player_price_forecast(
     spid: int,
     strong: int = Query(ge=VIEW_MIN_STRONG, le=MAX_STRONG),
 ):
+    key = (spid, strong)
+    cached = _forecast_cache.get(key)
+    if cached is not None and cached[0] > time.monotonic():
+        return cached[1]
     try:
         player = _forecast_subject(spid, strong)
     except SQLAlchemyError:
         logger.exception("선수 조회에 실패했습니다. spid=%s strong=%s", spid, strong)
-        result = hold_forecast()
-        try:
-            _save_forecast(spid, strong, result)
-        except SQLAlchemyError:
-            logger.exception("시세 예측 저장에 실패했습니다. spid=%s strong=%s", spid, strong)
-        return _forecast_payload(result)
+        return _forecast_payload(hold_forecast())
     if player is None:
         raise HTTPException(status_code=404, detail="선수를 찾을 수 없습니다.")
     try:
         result = forecast_player(player, strong)
     except GeminiConfigError as exc:
         raise HTTPException(status_code=503, detail="예측 키 없음") from exc
+    except GeminiQuotaError as exc:
+        raise HTTPException(status_code=429, detail="한도 초과") from exc
+    except GeminiBusyError as exc:
+        raise HTTPException(status_code=503, detail="일시 혼잡") from exc
     except GeminiRequestError as exc:
         raise HTTPException(status_code=502, detail="시세 예측 분류에 실패했습니다.") from exc
-    _save_forecast(spid, strong, result)
-    return _forecast_payload(result)
+    # 근거 부족은 새 예측으로 남기지 않는다.
+    if result.signal != HOLD:
+        try:
+            _save_forecast(spid, strong, result)
+        except SQLAlchemyError:
+            logger.exception("시세 예측 저장에 실패했습니다. spid=%s strong=%s", spid, strong)
+    payload = _forecast_payload(result)
+    _forecast_cache[key] = (time.monotonic() + _FORECAST_TTL, payload)
+    return payload
 
 
 def _forecast_subject(spid: int, strong: int) -> dict | None:
@@ -375,6 +388,7 @@ def _forecast_payload(result: ForecastResult) -> dict:
 def _factor_payload(factor) -> dict:
     return {
         "rule_id": factor.rule_id,
+        "label": RULE_LABELS.get(factor.rule_id, factor.rule_id),
         "evidence": factor.evidence,
         "source_label": factor.source_label,
         "score": _ui_decimal(factor.score),

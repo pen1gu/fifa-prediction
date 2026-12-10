@@ -1,6 +1,8 @@
 import base64
 import json
+import logging
 import os
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -11,6 +13,12 @@ from app.db import load_env_file
 DEFAULT_MODEL = "gemini-3.5-flash"
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _TIMEOUT = 90.0
+_CLASSIFY_TIMEOUT = 45.0
+# 429·503은 두 번까지 다시 보낸다.
+_RETRY_STATUSES = frozenset({429, 503})
+_RETRY_DELAYS = (2.0, 5.0)
+_sleep = time.sleep
+logger = logging.getLogger(__name__)
 _MAX_NOTICE_IMAGES = 6
 _MAX_IMAGE_BYTES = 4_000_000
 _EXTENSION_MIME = {
@@ -115,6 +123,14 @@ class GeminiRequestError(GeminiError):
     pass
 
 
+class GeminiQuotaError(GeminiRequestError):
+    pass
+
+
+class GeminiBusyError(GeminiRequestError):
+    pass
+
+
 def classify_events(prompt: str) -> list[dict]:
     load_env_file()
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -129,20 +145,31 @@ def classify_events(prompt: str) -> list[dict]:
             "thinkingConfig": {"thinkingBudget": 0},
         },
     }
-    try:
-        with httpx.Client(timeout=_TIMEOUT) as client:
-            response = client.post(
-                _ENDPOINT.format(model=model),
-                headers={"x-goog-api-key": api_key},
-                json=body,
-            )
-            response.raise_for_status()
-            payload = response.json()
-    except GeminiRequestError:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
-    return parse_events(payload)
+    return parse_events(_post_with_retry(_ENDPOINT.format(model=model), api_key, body))
+
+
+def _post_with_retry(url: str, api_key: str, body: dict) -> dict:
+    attempts = len(_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            with httpx.Client(timeout=_CLASSIFY_TIMEOUT) as client:
+                response = client.post(url, headers={"x-goog-api-key": api_key}, json=body)
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            logger.warning("Gemini status=%s attempt=%s/%s", status, attempt, attempts)
+            if status not in _RETRY_STATUSES:
+                raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+            if attempt == attempts:
+                if status == 429:
+                    raise GeminiQuotaError("Gemini 한도를 넘었습니다.") from exc
+                raise GeminiBusyError("Gemini가 혼잡합니다.") from exc
+            _sleep(_RETRY_DELAYS[attempt - 1])
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Gemini 요청 실패 attempt=%s error=%s", attempt, type(exc).__name__)
+            raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+    raise GeminiRequestError("Gemini 응답을 받지 못했습니다.")
 
 
 def interpret_notice(

@@ -19,7 +19,9 @@ from app.db import (
     TalkEventRow,
     TalkQuoteRow,
 )
-from app.forecast_rules import BASE_SCORES, hold_forecast
+from app.crawler import CrawlError
+from app.datacenter import routes
+from app.forecast_rules import BASE_SCORES, hold_forecast, score_events
 from app.gemini_client import (
     GeminiConfigError,
     GeminiRequestError,
@@ -87,6 +89,17 @@ def _forecast_with_notices(monkeypatch, notices, season: str):
     monkeypatch.setattr("app.price_forecast.list_forecasts", lambda spid, strong, limit=5: [])
     result = forecast_player({"name": "손흥민", "season": season, "spid": SPID}, 1, now=NOW)
     return result, captured["prompt"]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_forecast(monkeypatch):
+    routes._forecast_cache.clear()
+
+    def no_live_price(spid, strong):
+        raise CrawlError("offline")
+
+    monkeypatch.setattr("app.price_forecast.fetch_player_price", no_live_price)
+    monkeypatch.setattr("app.gemini_client._sleep", lambda seconds: None)
 
 
 def _silence_sources(monkeypatch):
@@ -333,10 +346,10 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
         "시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), "
         "과거 예측은 맥락이며 그 자체로 새 규칙을 만들지 마라."
     ) in prompt
-    assert "가격 숫자 자체로 규칙을 만들지 마라" in prompt
+    assert "가격 숫자 하나로 규칙을 만들지 말고" in prompt
 
 
-def test_blank_player_name_holds_without_gemini_and_is_saved(monkeypatch):
+def test_blank_player_name_holds_without_gemini_and_is_not_saved(monkeypatch):
     # test_blank_name_does_not_call_gemini
     def boom(prompt):
         raise AssertionError("gemini")
@@ -358,7 +371,7 @@ def test_blank_player_name_holds_without_gemini_and_is_saved(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["signal"] == "근거 부족"
-    assert saved[0][2] == "근거 부족"
+    assert saved == []
 
 
 def test_database_errors_hold_without_gemini(monkeypatch, caplog):
@@ -388,32 +401,9 @@ def test_database_errors_hold_without_gemini(monkeypatch, caplog):
     assert response.status_code == 200
     assert response.json()["signal"] == "근거 부족"
     assert response.json()["score"] is None
-    assert saved[0][0] == SPID
-    assert saved[0][1] == 3
-    assert saved[0][2] == "근거 부족"
-    assert f"spid={SPID}" in caplog.text
-    assert "strong=3" in caplog.text
-    # test_player_lookup_and_save_errors_still_hold_with_200
-    def fail_lookup(spid):
-        raise SQLAlchemyError("db")
-
-    def fail_save(*args, **kwargs):
-        raise SQLAlchemyError("save")
-
-    monkeypatch.setattr("app.datacenter.routes.list_player_grades", fail_lookup)
-    monkeypatch.setattr("app.datacenter.routes.insert_forecast", fail_save)
-
-    with caplog.at_level("ERROR"):
-        response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=3")
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["signal"] == "근거 부족"
-    assert body["score"] is None
-    assert body["up_factors"] == []
-    assert body["down_factors"] == []
+    assert response.json()["up_factors"] == []
+    assert saved == []
     assert "선수 조회에 실패했습니다" in caplog.text
-    assert "시세 예측 저장에 실패했습니다" in caplog.text
     assert f"spid={SPID}" in caplog.text
     assert "strong=3" in caplog.text
 
@@ -541,6 +531,7 @@ def test_model_score_is_replaced_by_the_engine(monkeypatch):
     assert body["up_factors"] == [
         {
             "rule_id": "N-003",
+            "label": "유리한 메타",
             "evidence": "판매 종료",
             "source_label": "공식 공지",
             "score": "25",
@@ -552,7 +543,7 @@ def test_model_score_is_replaced_by_the_engine(monkeypatch):
     assert seen["headers"]["x-goog-api-key"] == "test-key"
     assert seen["body"]["generationConfig"]["responseMimeType"] == "application/json"
     assert seen["body"]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
-    assert seen["timeout"] == 90.0
+    assert seen["timeout"] == 45.0
     assert "score" not in _schema_properties(seen["body"])
     assert "signal" not in _schema_properties(seen["body"])
     assert seen["url"].endswith("/models/gemini-3.5-flash:generateContent")
@@ -569,7 +560,7 @@ def test_missing_player_is_404_and_is_not_saved(monkeypatch):
     assert saved == []
 
 
-def test_no_valid_events_holds_and_is_saved(monkeypatch):
+def test_no_valid_events_holds_and_is_not_saved(monkeypatch):
     _grades(monkeypatch, [_row()])
     _silence_sources(monkeypatch)
     saved = _capture_save(monkeypatch)
@@ -582,8 +573,7 @@ def test_no_valid_events_holds_and_is_saved(monkeypatch):
     assert response.json()["score"] is None
     assert response.json()["up_factors"] == []
     assert response.json()["down_factors"] == []
-    assert saved[0][2] == "근거 부족"
-    assert saved[0][3] is None
+    assert saved == []
 
 
 def test_card_only_player_uses_requested_strong(monkeypatch):
@@ -1044,3 +1034,72 @@ def test_prompt_material_stays_within_three_thousand_characters():
     assert "스탯000" not in parsed["player"]["abilities"]
     assert "스탯399" in parsed["player"]["abilities"]
     assert "시즌000" not in material
+
+
+def test_gemini_retries_busy_then_reports_quota(monkeypatch):
+    statuses: list[int] = []
+    payload = {"candidates": [{"content": {"parts": [{"text": json.dumps({"events": []})}]}}]}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            status = plan.pop(0)
+            statuses.append(status)
+            request = httpx.Request("POST", url)
+            return httpx.Response(status, request=request, json=payload)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.gemini_client.httpx.Client", Client)
+    plan = [503, 200]
+    assert classify_events("분류만 하라") == []
+    assert statuses == [503, 200]
+
+    _grades(monkeypatch, [_row()])
+    _silence_sources(monkeypatch)
+    saved = _capture_save(monkeypatch)
+    plan = [429, 429, 429]
+    response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
+
+    assert response.status_code == 429
+    assert response.json()["detail"] == "한도 초과"
+    assert statuses[2:] == [429, 429, 429]
+    assert saved == []
+
+
+def test_forecast_is_cached_per_card(monkeypatch):
+    _grades(monkeypatch, [_row()])
+    _silence_sources(monkeypatch)
+    saved = _capture_save(monkeypatch)
+    calls: list[str] = []
+
+    def classify(prompt):
+        calls.append(prompt)
+        return parse_events({"candidates": [{"content": {"parts": [{"text": json.dumps({"events": [_event()]}, ensure_ascii=False)}]}}]})
+
+    monkeypatch.setattr("app.price_forecast.classify_events", classify)
+    client = TestClient(app)
+    first = client.post(f"/api/players/{SPID}/forecast?strong=1").json()
+    second = client.post(f"/api/players/{SPID}/forecast?strong=1").json()
+
+    assert first == second
+    assert len(calls) == 1
+    assert len(saved) == 1
+
+
+def test_market_supply_event_counts_without_player_relevance():
+    market = _event(rule_id="E-011", relevance="none", source_tier="official", influence="very_high")
+    unrelated = _event(rule_id="N-001", incident_key="other", relevance="market")
+
+    result = score_events(
+        [market, unrelated], player_name="손흥민", season="23TOTY", now=datetime.now(timezone.utc)
+    )
+
+    assert [factor.rule_id for factor in result.up_factors + result.down_factors] == ["E-011"]
