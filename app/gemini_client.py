@@ -152,11 +152,11 @@ def classify_events(prompt: str) -> list[dict]:
     return parse_events(_post_with_retry(_ENDPOINT.format(model=model), api_key, body))
 
 
-def _post_with_retry(url: str, api_key: str, body: dict) -> dict:
+def _post_with_retry(url: str, api_key: str, body: dict, timeout: float = _CLASSIFY_TIMEOUT) -> dict:
     attempts = len(_RETRY_DELAYS) + 1
     for attempt in range(1, attempts + 1):
         try:
-            with httpx.Client(timeout=_CLASSIFY_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 response = client.post(url, headers={"x-goog-api-key": api_key}, json=body)
                 response.raise_for_status()
                 return response.json()
@@ -201,24 +201,18 @@ def interpret_notice(
         with httpx.Client(timeout=_TIMEOUT) as client:
             parts = [{"text": _notice_prompt(title, posted_at, body)}]
             parts.extend(_inline_images(client, images))
-            response = client.post(
-                _ENDPOINT.format(model=model),
-                headers={"x-goog-api-key": api_key},
-                json={
-                    "contents": [{"role": "user", "parts": parts}],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "responseSchema": _NOTICE_SCHEMA,
-                        "thinkingConfig": {"thinkingBudget": 0},
-                    },
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
-    except GeminiRequestError:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
+    except httpx.HTTPError as exc:
         raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+    request = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": _NOTICE_SCHEMA,
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
+    # 503·429는 분류와 같은 횟수만큼 다시 보낸다. 한 번 실패로 해석을 비우지 않는다.
+    payload = _post_with_retry(_ENDPOINT.format(model=model), api_key, request, _TIMEOUT)
     parsed = parse_interpretation(payload)
     return {
         "summary": parsed["summary"],

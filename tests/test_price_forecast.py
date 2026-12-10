@@ -247,7 +247,7 @@ def test_prompt_includes_detail_context_judgments_alerts_and_past_forecasts(monk
             TalkEventRow(
                 event_key="evt-index",
                 kind="supply",
-                event_on=date(2026, 11, 1),
+                event_on=date(2026, 11, 12),
                 title="지수이벤트표식",
                 detail="이벤트의상세표식",
                 expected=False,
@@ -733,7 +733,7 @@ def test_prompt_prefers_notice_interpretation_over_body(monkeypatch):
     prompt = captured["prompt"]
     assert "패키지표식" in prompt
     assert "2026-10-29" in prompt
-    assert "해석요약표식" not in prompt
+    assert "해석요약표식" in prompt
     assert "본문표식" not in prompt
     assert (
         "공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. "
@@ -1163,3 +1163,61 @@ def test_gemini_timeout_is_retried_then_reported_as_delay(monkeypatch):
     assert response.json()["detail"] == "응답 지연"
     assert len(calls) == 3
     assert saved == []
+
+
+def test_prompt_summarizes_notice_body_when_interpretation_is_missing(monkeypatch):
+    body = "안녕하세요.\nGM 비올라입니다.\n신규 EVO 클래스 2종이 12/10(목) 정기점검 후 출시됩니다.\n" + "관련없는긴문장 " * 80
+    _result, prompt = _forecast_with_notices(
+        monkeypatch,
+        [_notice("EVO 공지", NOW, body=body)],
+        "23TOTY",
+    )
+
+    material = json.loads(prompt.split("자료:\n", 1)[1])
+    summary = material["notices"][0]["summary"]
+    assert "신규 EVO 클래스 2종이 12/10(목) 정기점검 후 출시됩니다" in summary
+    assert "안녕하세요" not in summary
+    assert len(summary) <= 300
+
+
+def test_prompt_keeps_only_talk_events_within_seven_days(monkeypatch):
+    def event(key: str, day: date | None) -> TalkEventRow:
+        return TalkEventRow(
+            event_key=key,
+            kind="past",
+            event_on=day,
+            title=key,
+            detail="",
+            expected=False,
+            source_name=None,
+            source_url=None,
+            index_from=None,
+            index_to=None,
+            index_pct=None,
+            crawled_at=NOW,
+        )
+
+    captured: dict = {}
+    monkeypatch.setattr("app.price_forecast.classify_events", lambda prompt: captured.setdefault("prompt", prompt) and [])
+    monkeypatch.setattr("app.price_forecast.list_notices", lambda: [])
+    monkeypatch.setattr("app.price_forecast.list_talk_quotes", lambda: [])
+    monkeypatch.setattr(
+        "app.price_forecast.list_talk_events",
+        lambda: [
+            event("여드레전표식", date(2026, 11, 6)),
+            event("이레전표식", date(2026, 11, 7)),
+            event("오늘표식", date(2026, 11, 14)),
+            event("날짜없음표식", None),
+        ],
+    )
+    monkeypatch.setattr("app.price_forecast.list_price_judgments_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_price_alerts_for", lambda spid, strong: [])
+    monkeypatch.setattr("app.price_forecast.list_forecasts", lambda spid, strong, limit=5: [])
+
+    forecast_player({"name": "손흥민", "season": "23TOTY", "spid": SPID}, 1, now=NOW)
+
+    prompt = captured["prompt"]
+    assert "이레전표식" in prompt
+    assert "오늘표식" in prompt
+    assert "여드레전표식" not in prompt
+    assert "날짜없음표식" not in prompt

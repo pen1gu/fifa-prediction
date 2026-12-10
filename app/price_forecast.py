@@ -29,6 +29,16 @@ _KST = ZoneInfo("Asia/Seoul")
 _NOTICE_LOOKBACK = timedelta(days=7)
 _MATERIAL_LIMIT = 3000
 _QUOTE_SUMMARY_LIMIT = 80
+_NOTICE_SUMMARY_LIMIT = 300
+_SUMMARY_SEGMENT_LIMIT = 110
+_SUMMARY_MIN_SEGMENT = 8
+_SUMMARY_JOIN = " / "
+_SUMMARY_SPLIT = re.compile(r"(?<=[.!?])\s+|\s*[■※▶◆●•·∙]\s*|\s+-\s+")
+_SUMMARY_SKIP = re.compile(r"안녕하세요|감사합니다|많은 관심|GM\s.*입니다")
+_SUMMARY_KEYWORDS = re.compile(
+    r"EVO|클래스|\d{2}[A-Z]{2,}|시즌|패키지|선수팩|상점|판매|기간|일정|지급|보상|이적시장|기준가"
+    r"|즉시 구매|특성|\d+강|확률|페이백|BP|\d{1,2}/\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}"
+)
 _PRICE_POINT_LIMIT = 30
 _PACK_TEXT_WINDOW = 48
 _PACK_SEASON_SCORE = Decimal("-12")
@@ -95,6 +105,7 @@ def build_prompt(context: dict) -> str:
 - E-010부터 E-013은 시장 전체 공급 사건이다. 이 선수의 시즌을 직접 말하면 relevance는 direct, 아니면 market이다. 이 네 규칙에는 none을 쓰지 마라. market은 이 네 규칙에만 쓴다.
 - 팀컬러·비교 선수는 공지·발언과 맞을 때 N-007, N-008, C-006 근거로 쓸 수 있다.
 - 공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. 해석에 없는 규칙을 만들지 마라.
+- 공지의 summary는 본문 내용을 줄인 것이다. 본문에 없는 내용을 만들지 마라.
 - 시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), 과거 예측은 맥락이며 그 자체로 새 규칙을 만들지 마라.
 - 같은 사건은 같은 incident_key를 써라.
 - observed_at, valid_until, effective_at은 ISO 8601(날짜만 써도 된다)이거나 null이다. 시간대가 없으면 한국 시각으로 읽는다.
@@ -206,7 +217,7 @@ def _context(
         "player": _player_material(player, strong),
         "notices": [_notice_material(row) for row in notices],
         "talk_quotes": [_quote_material(row) for row in _recent_quotes(quotes, now)],
-        "talk_events": [_event_material(row) for row in talk_events],
+        "talk_events": [_event_material(row) for row in _recent_events(talk_events, now)],
         "price_judgments": [_judgment_material(row) for row in judgments],
         "price_alerts": [_alert_material(row) for row in alerts],
         "past_forecasts": [_forecast_material(row) for row in past_forecasts],
@@ -412,8 +423,53 @@ def _notice_material(row) -> dict:
     return {
         "title": row.title,
         "posted_at": _plain(row.posted_at),
+        "summary": _notice_summary(row, interpretation),
         "interpretation": {"periods": periods, "items": items},
     }
+
+
+def _notice_summary(row, interpretation: object) -> str:
+    # 해석의 summary가 있으면 그것을, 없으면 본문에서 시장에 관련된 문장만 골라 짧게 만든다.
+    if isinstance(interpretation, dict):
+        stored = interpretation.get("summary")
+        if isinstance(stored, str) and stored.strip() != "":
+            return _clip(" ".join(stored.split()), _NOTICE_SUMMARY_LIMIT)
+    body = getattr(row, "body", None)
+    if not isinstance(body, str):
+        return ""
+    return _extract_summary(body)
+
+
+def _extract_summary(body: str) -> str:
+    text = " ".join(body.split())
+    text = re.sub(r"\s+([.,!?)\]%])", r"\1", text)
+    text = re.sub(r"([(\[])\s+", r"\1", text)
+    text = re.sub(r"(\d)\s+(년|월|일|강|시|분|초|종|명|회|개|판|점|화)", r"\1\2", text)
+    segments: list[str] = []
+    for piece in _SUMMARY_SPLIT.split(text):
+        piece = piece.strip(" .,:;")
+        if len(piece) < _SUMMARY_MIN_SEGMENT or _SUMMARY_SKIP.search(piece) or piece in segments:
+            continue
+        segments.append(_clip(piece, _SUMMARY_SEGMENT_LIMIT))
+    ranked = sorted(
+        range(len(segments)),
+        key=lambda index: (-min(len(_SUMMARY_KEYWORDS.findall(segments[index])), 5), index),
+    )
+    chosen: list[int] = []
+    used = 0
+    for index in ranked:
+        cost = len(segments[index]) + (len(_SUMMARY_JOIN) if chosen else 0)
+        if used + cost > _NOTICE_SUMMARY_LIMIT:
+            continue
+        chosen.append(index)
+        used += cost
+    return _SUMMARY_JOIN.join(segments[index] for index in sorted(chosen))
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
 
 
 def _quote_material(row) -> dict:
@@ -482,6 +538,22 @@ def _recent_quotes(quotes, now: datetime | None) -> list:
     for row in quotes:
         spoken = getattr(row, "spoken_on", None)
         if type(spoken) is not date or not begin_day <= spoken <= end_day:
+            continue
+        recent.append(row)
+    return recent
+
+
+def _recent_events(events, now: datetime | None) -> list:
+    # 발언과 같은 한국 날짜 기준 7일 전부터 그날까지. 날짜 없는 이벤트는 기간을 알 수 없어 뺀다.
+    end = _absolute_utc(now)
+    if end is None:
+        return []
+    end_day = end.astimezone(_KST).date()
+    begin_day = end_day - timedelta(days=_NOTICE_LOOKBACK.days)
+    recent = []
+    for row in events:
+        day = getattr(row, "event_on", None)
+        if type(day) is not date or not begin_day <= day <= end_day:
             continue
         recent.append(row)
     return recent
