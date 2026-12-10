@@ -194,7 +194,7 @@ def test_valid_until_and_effective_at_set_the_recency_anchor():
     assert result.score == Decimal("25")
 
 
-def test_naive_timestamp_drops_the_event():
+def test_naive_timestamp_is_read_as_korean_time():
     naive = _score([_event("N-003", observed_at=datetime(2026, 11, 14, 12))])
     mixed = _score(
         [
@@ -206,9 +206,9 @@ def test_naive_timestamp_drops_the_event():
         ]
     )
 
-    assert naive.signal == "근거 부족"
-    assert naive.score is None
-    assert mixed.score is None
+    # 한국 시각 12시는 UTC 3시이므로 9시간 지난 0.8배로 센다.
+    assert naive.score == Decimal("20")
+    assert mixed.score == Decimal("20")
 
 
 def test_zero_score_rule_stays_out_of_up_and_down_lists():

@@ -1,6 +1,13 @@
+import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+_KST = ZoneInfo("Asia/Seoul")
+_DOTTED_DATE = re.compile(r"^(\d{4})[./](\d{1,2})[./](\d{1,2})(?=$|[ T])")
 
 HOLD = "근거 부족"
 STRONG_UP = "강한 상승"
@@ -212,32 +219,44 @@ def _dedupe(events: list[_ScoredEvent]) -> list[_ScoredEvent]:
 def _score_event(raw: object, now: datetime) -> _ScoredEvent | None:
     if not isinstance(raw, dict):
         return None
-    rule_id = raw.get("rule_id")
+    rule_id = _rule_id(raw.get("rule_id"))
+    source_tier = _token(raw.get("source_tier"))
+    relevance_name = _token(raw.get("relevance"))
+    if rule_id is None or source_tier is None or relevance_name is None:
+        return _drop("필수 값 없음", raw)
     incident_key = raw.get("incident_key")
-    source_tier = raw.get("source_tier")
-    influence_name = raw.get("influence")
-    relevance_name = raw.get("relevance")
-    if not all(isinstance(value, str) for value in (rule_id, incident_key, source_tier, influence_name, relevance_name)):
-        return None
-    # 시장 전체 공급 사건은 선수를 특정하지 않아도 market으로 센다. 다른 규칙에는 market을 쓰지 않는다.
+    if not isinstance(incident_key, str) or incident_key.strip() == "":
+        incident_key = rule_id
+    # 모르는 영향력은 보통으로 읽는다.
+    influence_name = _token(raw.get("influence")) or "normal"
+    # 시장 전체 공급 사건은 선수를 특정하지 않아도 market으로 센다.
     if rule_id in MARKET_RULES and relevance_name == "none":
         relevance_name = "market"
     if relevance_name == "market" and rule_id not in MARKET_RULES:
-        return None
+        # 유튜버의 시장 전반 발언은 약한 관련으로 센다. 그 밖의 규칙은 선수 관련이 없으면 뺀다.
+        if not rule_id.startswith("C-"):
+            return _drop("시장 관련을 쓸 수 없는 규칙", raw)
+        relevance_name = "similar"
     base = BASE_SCORES.get(rule_id)
     source_weight = SOURCE_WEIGHTS.get(source_tier)
     relevance = RELEVANCE_WEIGHTS.get(relevance_name)
-    if base is None or source_weight is None or source_weight == 0 or relevance is None or relevance == 0:
-        return None
+    if base is None:
+        return _drop("모르는 규칙", raw)
+    if source_weight is None or source_weight == 0:
+        return _drop("출처 가중치 없음", raw)
+    if relevance is None or relevance == 0:
+        return _drop("관련 없음", raw)
     observed, observed_bad = _read_time(raw.get("observed_at"))
     valid_until, valid_bad = _read_time(raw.get("valid_until"))
     effective, effective_bad = _read_time(raw.get("effective_at"))
     if observed_bad or valid_bad or effective_bad:
-        return None
+        return _drop("시각 형식 오류", raw)
     recency = _recency(observed, valid_until, effective, now)
-    influence = _influence(source_tier, influence_name, raw.get("is_ad") is True)
-    if recency is None or influence is None:
-        return None
+    if recency is None:
+        return _drop("기준 시각 없음", raw)
+    influence = _influence(source_tier, influence_name, _truthy(raw.get("is_ad")))
+    if influence is None:
+        return _drop("영향력 오류", raw)
     score = (base * source_weight * recency * influence * relevance).quantize(_SCORE_QUANTUM)
     return _ScoredEvent(
         rule_id=rule_id,
@@ -249,6 +268,31 @@ def _score_event(raw: object, now: datetime) -> _ScoredEvent | None:
     )
 
 
+def _drop(reason: str, raw: dict) -> None:
+    logger.info("예측 이벤트 제외 reason=%s rule=%s", reason, raw.get("rule_id"))
+    return None
+
+
+def _token(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"[\s-]+", "_", value.strip().lower())
+    return text or None
+
+
+def _rule_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().upper().replace("_", "-")
+    return text or None
+
+
+def _truthy(value: object) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
+
+
 def _read_time(value: object) -> tuple[datetime | None, bool]:
     if value is None:
         return None, False
@@ -256,15 +300,17 @@ def _read_time(value: object) -> tuple[datetime | None, bool]:
         text = value.strip()
         if text == "":
             return None, False
-        if text.endswith("Z"):
+        text = _DOTTED_DATE.sub(lambda m: f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}", text)
+        if text[-1] in "Zz":
             text = text[:-1] + "+00:00"
         try:
             value = datetime.fromisoformat(text)
         except ValueError:
             return None, True
     if isinstance(value, datetime):
+        # 시간대가 없으면 한국 시각으로 읽는다.
         if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
-            return None, True
+            value = value.replace(tzinfo=_KST)
         return value, False
     return None, True
 

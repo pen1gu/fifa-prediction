@@ -48,7 +48,13 @@ from app.db import (
     list_talk_quotes,
 )
 from app.forecast_rules import HOLD, RULE_LABELS, ForecastResult, decimal_text, hold_forecast
-from app.gemini_client import GeminiBusyError, GeminiConfigError, GeminiQuotaError, GeminiRequestError
+from app.gemini_client import (
+    GeminiBusyError,
+    GeminiConfigError,
+    GeminiQuotaError,
+    GeminiRequestError,
+    GeminiTimeoutError,
+)
 from app.ingest import UnknownPlayerError, collect_player_grade, strongs_needing_detail
 from app.price_forecast import forecast_player
 from app.snapshots import PRICE_WATCH_INTERVAL, format_kst
@@ -333,6 +339,8 @@ def player_price_forecast(
         raise HTTPException(status_code=429, detail="한도 초과") from exc
     except GeminiBusyError as exc:
         raise HTTPException(status_code=503, detail="일시 혼잡") from exc
+    except GeminiTimeoutError as exc:
+        raise HTTPException(status_code=504, detail="응답 지연") from exc
     except GeminiRequestError as exc:
         raise HTTPException(status_code=502, detail="시세 예측 분류에 실패했습니다.") from exc
     # 근거 부족은 새 예측으로 남기지 않는다.

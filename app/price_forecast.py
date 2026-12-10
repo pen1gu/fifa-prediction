@@ -97,7 +97,7 @@ def build_prompt(context: dict) -> str:
 - 공지에 interpretation이 있으면 기간과 패키지는 그 해석을 본문보다 우선한다. 해석에 없는 규칙을 만들지 마라.
 - 시세 판정, 시세 알림, 이벤트 지수(index_from/index_to/index_pct), 과거 예측은 맥락이며 그 자체로 새 규칙을 만들지 마라.
 - 같은 사건은 같은 incident_key를 써라.
-- observed_at, valid_until, effective_at은 시간대가 있는 ISO 8601이거나 null이다.
+- observed_at, valid_until, effective_at은 ISO 8601(날짜만 써도 된다)이거나 null이다. 시간대가 없으면 한국 시각으로 읽는다.
 - 광고나 협찬이면 is_ad를 true로 둬라.
 
 허용 rule_id:
@@ -472,11 +472,11 @@ def _forecast_material(row) -> dict:
 
 
 def _recent_quotes(quotes, now: datetime | None) -> list:
-    # UTC 날짜 기준 7일 전부터 그날까지. 시간대 없는 now는 발언을 넣지 않는다.
+    # 한국 날짜 기준 7일 전부터 그날까지. 시간대 없는 now는 발언을 넣지 않는다.
     end = _absolute_utc(now)
     if end is None:
         return []
-    end_day = end.date()
+    end_day = end.astimezone(_KST).date()
     begin_day = end_day - timedelta(days=_NOTICE_LOOKBACK.days)
     recent = []
     for row in quotes:

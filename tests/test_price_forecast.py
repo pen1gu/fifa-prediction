@@ -417,12 +417,14 @@ def test_parsers_reject_a_missing_field():
     assert "signal" not in parsed[0]
     assert parsed[0]["rule_id"] == "N-003"
 
-    incomplete = _event()
-    del incomplete["evidence"]
-    with pytest.raises(GeminiRequestError):
-        parse_events(
-            {"candidates": [{"content": {"parts": [{"text": json.dumps({"events": [incomplete]})}]}}]}
-        )
+    sparse = {"rule_id": "N-003", "source_tier": "official", "relevance": "direct"}
+    lenient = parse_events(
+        {"candidates": [{"content": {"parts": [{"text": json.dumps({"events": [sparse, {"source_tier": "official"}]})}]}}]}
+    )
+    assert [event["rule_id"] for event in lenient] == ["N-003"]
+    assert lenient[0]["incident_key"] == "N-003"
+    assert lenient[0]["influence"] == "normal"
+    assert lenient[0]["is_ad"] is False
     with pytest.raises(GeminiRequestError):
         parse_events({"candidates": []})
     # test_parser_reads_notice_interpretation_and_rejects_a_missing_field
@@ -1103,3 +1105,61 @@ def test_market_supply_event_counts_without_player_relevance():
     )
 
     assert [factor.rule_id for factor in result.up_factors + result.down_factors] == ["E-011"]
+
+
+
+def test_naive_timestamps_and_loose_labels_still_score():
+    now = datetime(2026, 12, 10, 16, tzinfo=timezone.utc)
+    supply = _event(
+        rule_id=" e-013 ",
+        relevance="Market",
+        source_tier="Official ",
+        influence="HIGH",
+        observed_at="2026-12-08T00:00:00",
+        effective_at="2026-12-10",
+    )
+    creator = _event(
+        rule_id="C-004",
+        incident_key="creator",
+        source_tier="famous_creator",
+        relevance="market",
+        observed_at="2026.12.09",
+    )
+
+    result = score_events([supply, creator], player_name="음바페", season="EVO", now=now)
+    broken = score_events([_event(observed_at="어제")], player_name="음바페", season="EVO", now=now)
+
+    assert [factor.rule_id for factor in result.factors] == ["E-013", "C-004"]
+    assert all(factor.score < 0 for factor in result.factors)
+    assert broken.signal == "근거 부족"
+
+
+def test_gemini_timeout_is_retried_then_reported_as_delay(monkeypatch):
+    calls: list[int] = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls.append(1)
+            raise httpx.ReadTimeout("slow")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.gemini_client.httpx.Client", Client)
+    _grades(monkeypatch, [_row()])
+    _silence_sources(monkeypatch)
+    saved = _capture_save(monkeypatch)
+
+    response = TestClient(app).post(f"/api/players/{SPID}/forecast?strong=1")
+
+    assert response.status_code == 504
+    assert response.json()["detail"] == "응답 지연"
+    assert len(calls) == 3
+    assert saved == []
