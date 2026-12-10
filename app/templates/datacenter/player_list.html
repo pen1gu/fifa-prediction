@@ -14,8 +14,8 @@
                 <div class="player_info">
                     <div class="thumb">
                         {% if p.photo_url %}
-                        <img src="{{ p.photo_url }}" alt="" loading="lazy"
-                             onerror="this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'">
+                        <img src="{{ p.photo_url }}" alt="" loading="lazy" data-fallback="{{ p.photo_fallback_url or '' }}"
+                             onerror="if(this.dataset.fallback&&this.src!==this.dataset.fallback){this.src=this.dataset.fallback}else{this.onerror=null;this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'}">
                         {% endif %}
                     </div>
                     <div>

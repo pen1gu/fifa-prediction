@@ -44,8 +44,8 @@
     <section class="dc-hero">
         <div class="dc-hero-photo">
             {% if player.photo_url %}
-            <img src="{{ player.photo_url }}" alt=""
-                 onerror="this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'">
+            <img src="{{ player.photo_url }}" alt="" data-fallback="{{ player.photo_fallback_url or '' }}"
+                 onerror="if(this.dataset.fallback&&this.src!==this.dataset.fallback){this.src=this.dataset.fallback}else{this.onerror=null;this.src='https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png'}">
             {% endif %}
         </div>
         <div>

@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import player_store
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
 from app.datacenter.present import season_badge_url
 from app.datacenter.routes import router as datacenter_router
@@ -43,6 +44,10 @@ def sync_crawled_seed() -> None:
         load_seed(SEED_DIRECTORY, tables=CRAWLED_TABLES)
     except Exception:
         logger.exception("크롤링 시드를 DB에 넣지 못했습니다.")
+    try:
+        player_store.load_into_db()
+    except Exception:
+        logger.exception("선수 상세 JSON을 DB에 넣지 못했습니다.")
 
 KST = ZoneInfo("Asia/Seoul")
 VIEW_MIN_STRONG = 1

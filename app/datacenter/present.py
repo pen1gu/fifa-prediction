@@ -4,6 +4,8 @@ import re
 from datetime import date, datetime
 from typing import Any, Sequence
 
+from app.crawler import player_action_photo_url, player_face_photo_url
+
 
 _POSITION_GRID = (
     "ST",
@@ -107,8 +109,16 @@ def player_view(row: dict[str, Any], *, active_strong: int) -> dict[str, Any]:
         if isinstance(raw, int):
             active_price = raw
     positions = (profile or {}).get("positions") or meta.get("positions") or []
+    spid = row.get("spid")
+    photo_url = row.get("photo_url")
+    photo_fallback_url = None
+    if _is_spid(spid):
+        photo_url = photo_url or player_action_photo_url(spid)
+        photo_fallback_url = player_face_photo_url(spid)
     return {
         **row,
+        "photo_url": photo_url,
+        "photo_fallback_url": photo_fallback_url,
         "meta": meta,
         "season_badge": season_badge_url(meta, row.get("season") or None),
         "positions": positions if isinstance(positions, list) else [],
