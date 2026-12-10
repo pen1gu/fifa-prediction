@@ -1,3 +1,4 @@
+import logging
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import urlencode
@@ -24,6 +25,7 @@ from app.db import (
     list_user_alerts,
     search_cards,
 )
+from app.seed import CRAWLED_TABLES, SEED_DIRECTORY, load_seed
 from app.snapshots import format_kst
 
 app = FastAPI(title="FC 온라인 시세")
@@ -31,6 +33,16 @@ templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "tem
 static_dir = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 app.include_router(datacenter_router)
+logger = logging.getLogger(__name__)
+
+
+@app.on_event("startup")
+def sync_crawled_seed() -> None:
+    # 크롤링 결과는 data/seed JSON에 쌓이므로 시작할 때 DB에 다시 넣는다.
+    try:
+        load_seed(SEED_DIRECTORY, tables=CRAWLED_TABLES)
+    except Exception:
+        logger.exception("크롤링 시드를 DB에 넣지 못했습니다.")
 
 KST = ZoneInfo("Asia/Seoul")
 VIEW_MIN_STRONG = 1

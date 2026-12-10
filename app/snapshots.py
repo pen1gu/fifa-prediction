@@ -37,6 +37,7 @@ from app.db import (
     get_talk_schedule,
     list_due_price_watches,
     list_notices,
+    list_price_watches,
     save_notice_interpretation,
     save_notice_schedule,
     save_price_watch_run,
@@ -268,11 +269,11 @@ def register_price_watch(spid: int, strong: int) -> RegisteredWatch:
     return RegisteredWatch(spid=spid, strong=strong, points=len(points), next_run_at=next_run_at)
 
 
-def run_due_price_watches(now: datetime | None = None) -> PriceWatchRunResult:
+def run_due_price_watches(now: datetime | None = None, force: bool = False) -> PriceWatchRunResult:
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         raise SnapshotError("시각에 시간대가 없습니다.")
-    due = list_due_price_watches(current)
+    due = list_price_watches() if force else list_due_price_watches(current)
     saved = 0
     failed: list[str] = []
     for watch in due:
