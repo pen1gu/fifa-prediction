@@ -135,6 +135,17 @@ class GeminiTimeoutError(GeminiRequestError):
     pass
 
 
+# gemini-3.5-flash-lite는 thinkingBudget 0을 400으로 거절하므로 이 모델에는 보내지 않는다.
+_NO_THINKING_BUDGET_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+
+
+def _generation_config(model: str, schema: dict) -> dict:
+    config: dict = {"responseMimeType": "application/json", "responseSchema": schema}
+    if model not in _NO_THINKING_BUDGET_MODELS:
+        config["thinkingConfig"] = {"thinkingBudget": 0}
+    return config
+
+
 def classify_events(prompt: str) -> list[dict]:
     load_env_file()
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -143,11 +154,7 @@ def classify_events(prompt: str) -> list[dict]:
     model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": _RESPONSE_SCHEMA,
-            "thinkingConfig": {"thinkingBudget": 0},
-        },
+        "generationConfig": _generation_config(model, _RESPONSE_SCHEMA),
     }
     return parse_events(_post_with_retry(_ENDPOINT.format(model=model), api_key, body))
 
@@ -205,11 +212,7 @@ def interpret_notice(
         raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
     request = {
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": _NOTICE_SCHEMA,
-            "thinkingConfig": {"thinkingBudget": 0},
-        },
+        "generationConfig": _generation_config(model, _NOTICE_SCHEMA),
     }
     # 503·429는 분류와 같은 횟수만큼 다시 보낸다. 한 번 실패로 해석을 비우지 않는다.
     payload = _post_with_retry(_ENDPOINT.format(model=model), api_key, request, _TIMEOUT)
