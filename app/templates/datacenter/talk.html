@@ -13,7 +13,7 @@
   <header class="dc-header content-hero">
     <div class="dc-eyebrow">FC INSIGHT / CREATOR SIGNALS</div>
     <h1>크리에이터가 본<br><span>시장의 움직임</span></h1>
-    <p>영상 속 시세 의견을 이벤트별로 모아, 서로 다른 전망을 한눈에 비교합니다.</p>
+    
     <div class="content-hero-meta"><span>이벤트 <strong>{{ events|length }}</strong></span><span>영상 의견 <strong>{{ quote_count }}</strong></span><span>참여 채널 <strong>{{ channel_count }}</strong></span></div>
   </header>
   <main class="content-main">
@@ -25,7 +25,7 @@
     {% for event in events %}
       <article class="event-card">
         <div class="event-header">
-          <div class="event-heading"><span class="event-date">{{ event.event_on }}</span>{% if event.expected %}<span class="event-pending">예상</span>{% endif %}<h3>{{ event.title }}</h3><p>{{ event.detail or '관련 영상 의견을 확인해 보세요.' }}</p></div>
+          <div class="event-heading"><span class="event-date">{{ event.event_on }}</span>{% if event.expected %}<span class="event-pending">예상</span>{% endif %}<h3>{{ event.title }}</h3>{% if event.detail %}<p>{{ event.detail }}</p>{% endif %}</div>
           <div class="event-metric"><span>시장 지수 변화</span><strong>{{ event.index_pct }}</strong></div>
         </div>
         <div class="event-source">근거 자료 · {% if event.source_url %}<a href="{{ event.source_url }}" target="_blank" rel="noopener noreferrer">{{ event.source_name }}</a>{% else %}{{ event.source_name }}{% endif %}</div>
@@ -57,7 +57,7 @@
     {% endfor %}
     </div>
     {% endif %}
-    <p class="content-footnote">발언은 피온랩이 자동 자막에서 정리한 각 채널의 의견입니다. 영상 원문과 게시 시점을 함께 확인해 주세요.</p>
+    <p class="content-footnote">출처 피온랩 자동 자막</p>
   </main>
 </div>
 </div>
