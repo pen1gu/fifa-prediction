@@ -15,6 +15,7 @@ from app.db import (
     update_squad_agent_plan,
 )
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
+from app.squad_value import merge_squad_history
 
 KST = ZoneInfo("Asia/Seoul")
 BP_PER_EOK = 100_000_000
@@ -130,6 +131,8 @@ def build_report(result: dict, budget_bp: int | None, deadline: date | None, not
         evidence = _evidence(card, notices, quotes, now, creator_filter)
         recommendation, recommendation_reason = _recommendation(held, card.verdict, evidence)
         item = {"spid": card.spid, "name": card.name, "season": card.season, "role": card.role, "strong": card.strong, "price": card.price, "photo_url": getattr(card, "photo_url", None), "verdict": card.verdict, "reason": card.reason, "change_pct": card.change_pct, "held": held, "recommendation": recommendation, "recommendation_reason": recommendation_reason, "evidence": evidence}
+        for field, default in (("price_points", []), ("grade_prices", []), ("salary", None), ("ovr", None)):
+            item[field] = getattr(card, field, default)
         cards.append(item)
         old = previous_cards.get(key, {})
         old_evidence = {source["key"] for source in old.get("evidence", []) if "key" in source}
@@ -162,6 +165,7 @@ def build_report(result: dict, budget_bp: int | None, deadline: date | None, not
     else:
         summary = "지금은 구매 판단을 뒷받침할 시세 근거가 부족합니다. 다음 점검을 기다려 주세요."
     report = {"name": result["name"], "formation": result["formation"], "cards": cards, "total_price": total, "priced_count": priced_count, "buy_count": result["buy_count"], "wait_count": result["wait_count"], "recommended_buy_count": sum(item["recommendation"] == "구매 검토" for item in cards), "review_hold_count": sum(item["recommendation"] == "보유 재검토" for item in cards), "budget_bp": budget_bp, "budget_status": budget_status, "deadline": deadline.isoformat() if deadline else None, "checked_at": local_now.strftime("%Y-%m-%d %H:%M"), "next_check_at": next_check.astimezone(KST).strftime("%Y-%m-%d %H:%M") if next_check else None, "status": status, "summary": summary, "owned_keys": sorted(owned_keys), "creator_filter": creator_filter, "alerts": alerts[-10:], "alert_events": alert_events[-10:]}
+    report["value_history"] = merge_squad_history(result, previous, today=local_now.date())
     return report, next_check
 
 

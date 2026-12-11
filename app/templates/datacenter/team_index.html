@@ -1,0 +1,18 @@
+<section class="team-index-panel team-{{ team_index.trend|default('flat') }}" aria-labelledby="team-index-title">
+  <div class="team-index-head"><div><span class="home-section-label">MY TEAM INDEX</span><h2 id="team-index-title">{{ squad.name }} <span>지난 일주일의 흐름</span></h2><p>등록 스쿼드 {{ squad.formation }} · 팀 전체 기준가</p></div><div class="team-index-actions"><span>최근 7일</span><a href="{{ squad.href }}">스쿼드 점검 ↗</a></div></div>
+  <div class="team-index-metrics">
+    <div class="team-index-primary"><span>내 팀 지수</span><strong>{% if team_index.observations %}{{ "{:,.2f}".format(team_index.index) }}{% else %}—{% endif %}<small>pt</small></strong><div class="team-index-change">{% if team_index.ready %}<b>{{ '▲' if team_index.change > 0 else '▼' if team_index.change < 0 else '—' }} {{ "%+.2f"|format(team_index.change) }}%</b><span>{{ "%+.2f"|format(team_index.index_delta) }} pt</span>{% else %}<span>비교할 기록을 모으고 있어요</span>{% endif %}</div></div>
+    <div class="team-index-value"><span>{{ '마지막 구단가치' if team_index.stale else '현재 구단가치' }}</span><strong>{% if team_index.observations %}{{ team_index.latest_value|bp_short }}{% else %}{{ squad.total }}억 BP{% endif %}</strong><small>마지막 점검 {{ squad.checked_at }}</small></div>
+    <div class="team-index-delta"><span>{{ '7일 등락' if team_index.period_complete else '관측 기간 등락' }}</span><strong>{% if team_index.ready %}{{ '+' if team_index.delta_bp > 0 else '−' if team_index.delta_bp < 0 else '' }}{{ team_index.delta_abs|bp_short }}{% else %}—{% endif %}</strong><small>{% if team_index.observations %}{{ team_index.first_date[5:]|replace('-', '.') }} ~ {{ team_index.last_date[5:]|replace('-', '.') }}{% else %}최근 7일의 기록이 필요해요{% endif %}</small></div>
+  </div>
+  {% if team_index.ready %}
+  <div class="team-index-chart" id="team-index-chart" data-start="{{ team_index.window_start }}" data-end="{{ team_index.window_end }}" tabindex="0" aria-label="{{ squad.name }} 최근 7일 구단가치 지수 그래프. 좌우 방향키로 날짜별 값을 확인하세요.">
+    <script type="application/json" id="team-index-data">{{ team_index.points|tojson }}</script>
+    <svg viewBox="0 0 1000 240" preserveAspectRatio="none" role="img" aria-label="{{ team_index.first_date }}부터 {{ team_index.last_date }}까지 실제 팀 가치 지수"></svg><div class="team-index-yaxis" aria-hidden="true"></div>
+    <output class="team-index-tooltip" aria-live="polite"></output>
+  </div>
+  <div class="team-index-xaxis" aria-hidden="true"></div>
+  <details class="team-index-records"><summary>날짜별 구단가치 보기</summary><table><thead><tr><th>날짜</th><th>구단가치</th><th>팀 지수</th></tr></thead><tbody>{% for point in team_index.points %}<tr><td>{{ point.date }}</td><td>{{ point.value|bp_short }}</td><td>{{ "{:,.2f}".format(point.index) }}</td></tr>{% endfor %}</tbody></table></details>
+  {% else %}<div class="team-index-empty"><strong>아직 비교할 일별 기록이 부족해요</strong><p>스쿼드를 다시 점검하면 공식 피드의 일별 구단가치를 가져옵니다.<br>기록이 2일 이상이면 그래프가 표시돼요.</p><a href="{{ squad.href }}">스쿼드 점검하러 가기 ↗</a></div>{% endif %}
+  <div class="team-index-foot"><span><i></i> {{ team_index.observations }}일 관측 · 첫 관측일 1,000 기준{% if team_index.stale %} · 오늘 기록 미수집{% endif %}</span><p>공식 피드의 팀 총액과 점검 시점 기준가입니다. 팀 구성 변경도 가치에 영향을 줄 수 있으며, 기록이 없는 날짜는 채우지 않습니다.</p></div>
+</section>

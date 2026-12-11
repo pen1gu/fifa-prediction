@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>스쿼드 구매 점검 | FC Insight</title>
   <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+  <link rel="stylesheet" href="/static/datacenter/squad-purchase.css">
 </head>
 <body class="dc-body">
 <div class="app-shell">
@@ -43,14 +44,46 @@
       <article><span>가격 기준 지금 검토</span><strong>{{ result.buy_count }} <small>명</small></strong><p>최근 하락 · 낮은 가격대</p></article>
       <article><span>가격 기준 1~3일 관망</span><strong>{{ result.wait_count }} <small>명</small></strong><p>최근 상승 · 높은 가격대</p></article>
     </div>
-    <details class="purchase-rules"><summary>구매 검토·관망 기준 보기</summary><div><p>선수별 최근 시세 그래프에서 최대 7개 가격을 비교합니다. 유효한 가격이 5개 미만이면 판단을 보류합니다.</p><ul><li><strong>지금 검토:</strong> 첫 관측값보다 마지막 값이 5% 이상 하락했고, 현재가가 최근 최저~최고 범위의 아래쪽 40% 이내일 때.</li><li><strong>1~3일 관망:</strong> 같은 기간 가격이 5% 이상 상승했거나, 현재가가 최근 범위의 위쪽 20%에 있을 때.</li><li><strong>가격 확인:</strong> 위 두 조건에 해당하지 않을 때. 실제 매물과 거래량을 추가로 확인해야 합니다.</li></ul><p>유튜버의 최근 하락 의견은 관심 선수의 구매 판단을 관망으로 바꾸고, 보유 선수는 보유 재검토로 표시합니다. 관련 공식 공지는 원문 확인 대상으로 표시하며 방향을 자동으로 단정하지 않습니다. 1~3일은 재확인 권장 기간이며 미래 가격 예측이 아닙니다.</p></div></details>
-    <section class="purchase-list"><div class="purchase-list-title"><h2>선수별 구매 타이밍</h2><span>최근 가격 흐름 기준</span></div>
+    <details class="purchase-rules"><summary>구매 검토·관망 기준 보기</summary><span class="rules-caption">안내사항 · 실제 판정에 적용되는 기준</span><div><p>선수별 최근 시세 그래프에서 최대 7개 가격을 비교합니다. 유효한 가격이 5개 미만이면 판단을 보류합니다. 그래프는 최근 30일의 실제 관측값이며, 구매 판단은 마지막 7개 유효 가격 기준입니다.</p><ul><li><strong>지금 검토:</strong> 첫 관측값보다 마지막 값이 5% 이상 하락했고, 현재가가 최근 최저~최고 범위의 아래쪽 40% 이내일 때.</li><li><strong>1~3일 관망:</strong> 같은 기간 가격이 5% 이상 상승했거나, 현재가가 최근 범위의 위쪽 20%에 있을 때.</li><li><strong>가격 확인:</strong> 위 두 조건에 해당하지 않을 때. 실제 매물과 거래량을 추가로 확인해야 합니다.</li></ul><p>유튜버의 최근 하락 의견은 관심 선수의 구매 판단을 관망으로 바꾸고, 보유 선수는 보유 재검토로 표시합니다. 관련 공식 공지는 원문 확인 대상으로 표시하며 방향을 자동으로 단정하지 않습니다. 1~3일은 재확인 권장 기간이며 미래 가격 예측이 아닙니다.</p></div></details>
+    <section class="funding-panel" aria-labelledby="funding-title">
+      <div class="funding-heading"><div><span class="dc-eyebrow">BUILD YOUR SQUAD</span><h2 id="funding-title">이 스쿼드를 위한 상품 추천</h2><p>보유 선수를 제외한 구매 금액과 공식 판매 상품을 함께 확인하세요.</p></div><a href="https://shop.fconline.nexon.com/" target="_blank" rel="noopener noreferrer">공식 웹상점 ↗</a></div>
+      <form id="funding-form" class="funding-form">
+        <label>현재 보유 BP<input id="owned-bp" type="number" min="0" max="1000000000000" step="0.00000001" value="0"><small>억 BP · 구매 예산과 별도</small></label>
+        <label>상품 구매 한도<input id="fc-budget" type="number" min="0" max="1000000000" step="1" placeholder="예: 15000"><small>FC · 비우면 한도 없이 비교</small></label>
+        <label>기본 추정 배수<input id="bp-multiplier" type="number" min="1" max="1000000000" step="1" value="80000"><small>BP / 1 FC · 상품별 자료 없을 때 적용</small></label>
+        <button type="submit">상품 다시 추천</button>
+      </form>
+      <div class="funding-summary" id="funding-summary" aria-live="polite"></div>
+      <div id="product-results" class="product-results" aria-live="polite"><p class="funding-empty">공식 웹상점의 판매 상품을 확인하고 있습니다…</p></div>
+      <p class="funding-source" id="product-source"></p>
+      <p class="funding-disclosure">예상 BP = 상품 FC 가격 × 검색된 BP/FC 배수 × 수량. 상품별 배수가 없으면 입력한 기본 추정 배수를 적용합니다. 검색 배수는 FC INFO의 참고값이며 공식 보장값이 아닙니다. 선수 매각·수수료·쿠폰·개봉 결과에 따라 실제 BP가 달라지고, 수수료를 별도로 차감하지 않습니다. 구매 제한은 기존 구매 이력에 따라 달라집니다. 각 추천안은 서로 독립적인 대안입니다.</p>
+    </section>
+    <section class="purchase-list"><div class="purchase-list-title"><h2>선수별 구매 점검</h2><span>실제 시세 · 강화 단계별 정보</span></div>
+      <div class="purchase-table-head" aria-hidden="true"><span>선수 / 포지션</span><span>최근 30일 시세</span><span>조회 현재가</span><span>매수 판단</span></div>
       {% for card in result.cards %}
-      <article class="purchase-row">
-        <span class="purchase-role">{{ card.role|upper }}</span>
-        <div class="purchase-player"><div class="purchase-player-identity"><span class="purchase-photo"><span>{{ card.name[:1] }}</span>{% if card.photo_url %}<img src="{{ card.photo_url }}" alt="{{ card.name }} 선수 사진" loading="lazy" onerror="this.hidden=true">{% endif %}</span><div><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강</span></div></div>{% if agent_token %}<label class="agent-owned"><input type="checkbox" name="held" value="{{ card.spid }}:{{ card.strong }}" form="agent-preferences"{% if card.held %} checked{% endif %}> 이미 보유 중</label>{% endif %}</div>
-        <div class="purchase-price"><strong>{% if card.price %}{{ "{:,}".format(card.price) }} BP{% else %}가격 없음{% endif %}</strong><span>{% if card.change_pct is not none %}최근 {{ "%+.2f"|format(card.change_pct) }}%{% else %}비교 불가{% endif %}</span></div>
+      <article class="purchase-row" data-name="{{ card.name }}" data-season="{{ card.season }}" data-strong="{{ card.strong }}" data-price="{{ card.price if card.price is not none else '' }}" data-held="{{ 'true' if card.held else 'false' }}">
+        <div class="purchase-player">
+          <a class="squad-player-link" href="/datacenter/players/{{ card.spid }}?strong={{ card.strong }}" aria-label="{{ card.name }} {{ card.strong }}강 선수 상세">
+            <span class="squad-card {{ 'grade-gold' if card.strong >= 8 else 'grade-silver' if card.strong >= 5 else 'grade-bronze' }}">
+              <span class="squad-card-ovr">{{ card.ovr or '—' }}<small>{{ card.role|upper }}</small></span>
+              <span class="squad-card-initial">{{ card.name[:1] }}</span>
+              {% if card.photo_url %}<img src="{{ card.photo_url }}" alt="{{ card.name }}" loading="lazy" onerror="this.hidden=true">{% endif %}
+              <b class="squad-grade">{{ card.strong }}<small>강</small></b><span class="squad-card-season">{{ card.season }}</span>
+            </span>
+            <div class="squad-player-copy"><span class="squad-position">{{ card.role|upper }}</span><strong>{{ card.name }}</strong><span class="squad-season"><img src="{{ season_badge_url(None, card.season) or '' }}" alt="" loading="lazy" onerror="this.hidden=true">{{ card.season }} · {{ card.strong }}강</span><span>급여 {{ card.salary or '미확인' }} · OVR {{ card.ovr or '미확인' }}</span></div>
+          </a>
+          {% if agent_token %}<label class="agent-owned"><input type="checkbox" name="held" value="{{ card.spid }}:{{ card.strong }}" form="agent-preferences"{% if card.held %} checked{% endif %}> 이미 보유 중</label>{% endif %}
+        </div>
+        <div class="squad-history">
+          {% set points = card.price_points|default([]) %}
+          {% if points|length >= 2 %}
+          <div class="sparkline" data-chart><script type="application/json" class="sparkline-data">{{ points|tojson }}</script><svg viewBox="0 0 300 92" preserveAspectRatio="none" role="img" aria-label="{{ card.name }} {{ card.strong }}강 최근 시세 그래프"></svg><output class="sparkline-tooltip"></output><div class="sparkline-labels"><span>{{ points[0].label }}</span><span>{{ points[-1].label }}</span></div></div>
+          <small>실제 관측 {{ points|length }}개 · 마우스 / 터치로 가격 확인</small>
+          {% else %}<div class="chart-empty">시세 이력이 부족합니다</div><small>재점검 후 확인 · 임의 가격을 채우지 않습니다</small>{% endif %}
+        </div>
+        <div class="purchase-price"><strong>{% if card.price %}{{ card.price|bp_short }}{% else %}가격 없음{% endif %}</strong><span class="{{ 'price-down' if card.change_pct is not none and card.change_pct < 0 else 'price-up' if card.change_pct is not none and card.change_pct > 0 else '' }}">{% if card.change_pct is not none %}최근 {{ "%+.1f"|format(card.change_pct) }}%{% else %}비교 불가{% endif %}</span><small>판정: 마지막 최대 7개 관측</small></div>
         <div class="purchase-decision">{% if agent_token %}<b class="agent-recommendation">{{ card.recommendation or card.verdict }}</b><span>{{ card.recommendation_reason or card.reason }}</span><small>가격 판단: {{ card.verdict }} · {{ card.reason }}</small>{% else %}<b class="decision-{{ 'buy' if card.verdict == '지금 검토' else 'wait' if card.verdict == '1~3일 관망' else 'hold' }}">{{ card.verdict }}</b><span>{{ card.reason }}</span>{% endif %}{% if agent_token and card.evidence %}<div class="agent-evidence">최근 관련 자료{% for item in card.evidence %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.type }}{% if item.direction == 'up' %} · 상승 의견{% elif item.direction == 'down' %} · 하락 의견{% endif %} · {{ item.scope or '선수명 일치' }} · {{ item.label }}</a>{% endfor %}</div>{% endif %}</div>
+        <details class="grade-details"><summary>강화별 가격 비교 <span>현재 {{ card.strong }}강</span></summary><div class="grade-price-grid">{% for grade in card.grade_prices|default([]) %}<a href="/datacenter/players/{{ card.spid }}?strong={{ grade.strong }}" class="{{ 'is-current' if grade.strong == card.strong else '' }}"><b>+{{ grade.strong }}</b><span>{{ grade.price|bp_short }}</span>{% if grade.strong == card.strong %}<small>스쿼드 선택</small>{% endif %}</a>{% else %}<p>강화별 가격이 없습니다. 구매 계획을 다시 점검해 주세요.</p>{% endfor %}</div><p>공식 스쿼드 피드의 강화별 조회 기준가입니다. 실제 매물 가격과 다를 수 있습니다.</p></details>
       </article>
       {% endfor %}
     </section>
@@ -61,6 +94,7 @@
   </main>
 </div>
 </div>
+<script src="/static/datacenter/squad-purchase.js" defer></script>
 {% if agent_token %}
 <script>
 (() => {

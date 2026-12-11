@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ player.name }} | 선수 상세</title>
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+    <link rel="stylesheet" href="/static/datacenter/player-research.css">
+    <script src="/static/datacenter/player-research.js" defer></script>
 </head>
 <body class="dc-body">
 <div class="app-shell">
@@ -22,6 +24,7 @@
     </h1>
     {% if player.crawled_at and player.crawled_at != '-' %}<p>수집 {{ player.crawled_at }}</p>{% endif %}
 </header>
+{% include "datacenter/player_research.html" %}
 
 {% if collect_strongs %}
 <section class="dc-collect" id="dcCollect" data-strongs="{{ collect_strongs | join(',') }}" data-url="/datacenter/players/{{ player.spid }}/collect">

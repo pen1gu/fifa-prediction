@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>선수 검색 | FC온라인 데이터센터 (로컬)</title>
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+    <link rel="stylesheet" href="/static/datacenter/player-research.css">
+    <script src="/static/datacenter/player-research.js" defer></script>
 </head>
 <body class="dc-body">
 <div class="app-shell">
@@ -13,6 +15,7 @@
 <header class="dc-header">
     <h1>선수 검색</h1>
 </header>
+{% include "datacenter/player_research.html" %}
 
 <form class="dc-toolbar" method="get" action="{{ form_action }}">
     <div class="dc-field">

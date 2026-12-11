@@ -1470,7 +1470,9 @@ def _parse_past(item, today: date) -> TalkEvent:
     event_on = resolve_talk_date(_required_text(item, "button.ev-row span.d b.num", "변수 날짜를 읽지 못했습니다."), today)
     title = _required_text(item, "span.tt > b", "변수 제목을 읽지 못했습니다.")
     detail = _node_text(item.select_one("span.tt > small")) or None
-    index_pct = _index_pct(_required_text(item, "span.r", "변화율을 읽지 못했습니다."))
+    rate = item.select_one("span.r")
+    # An event can already be listed while its post-event market index is pending.
+    index_pct = None if rate is not None and rate.select_one(".wait") else _index_pct(_required_text(item, "span.r", "변화율을 읽지 못했습니다."))
     index_from, index_to, source_name, source_url = _past_source(item, today)
     quotes = tuple(
         _parse_talk_quote(quote, today) for quote in item.select("ul.ql > li")

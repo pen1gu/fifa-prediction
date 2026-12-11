@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>유튜버 시세 분석 | FC Insight</title>
   <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+    <link rel="stylesheet" href="/static/datacenter/player-research.css">
+    <script src="/static/datacenter/player-research.js" defer></script>
 </head>
 <body class="dc-body content-page">
 <div class="app-shell">
@@ -18,6 +20,7 @@
   </header>
   <main class="content-main">
     <div class="content-toolbar"><div><span class="dc-eyebrow">MARKET VOICES</span><h2>최근 분석</h2></div><p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p></div>
+    {% include "datacenter/creator_library.html" %}
     {% if error %}<div class="dc-error" role="alert">{{ error }}</div>
     {% elif message %}<div class="dc-empty">{{ message }}</div>
     {% else %}

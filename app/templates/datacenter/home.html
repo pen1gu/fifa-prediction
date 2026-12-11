@@ -6,6 +6,7 @@
   <title>에이전트 브리핑 | FC Insight</title>
   <link rel="stylesheet" href="/static/datacenter/datacenter.css">
   <link rel="stylesheet" href="/static/datacenter/home.css">
+  <script src="/static/datacenter/team-index.js" defer></script>
 </head>
 <body class="dc-body">
 <div class="app-shell">
@@ -18,6 +19,7 @@
       </header>
       {% if error %}<p class="home-error" role="alert">{{ error }}</p>{% endif %}
 
+      {% if squad %}{% include "datacenter/team_index.html" %}{% else %}
       <section class="home-hero" aria-labelledby="home-hero-title">
         <div class="home-hero-copy">
           <span class="home-hero-label"><i></i> AGENT BRIEFING <small>최근 점검 결과</small></span>
@@ -34,6 +36,7 @@
         <div class="home-hero-visual" aria-hidden="true"><div class="home-orbit home-orbit-one"></div><div class="home-orbit home-orbit-two"></div><div class="home-orbit-core"><span>FC</span><strong>AI</strong></div><div class="home-visual-note home-visual-note-one">PRICE SIGNAL <b>●</b></div><div class="home-visual-note home-visual-note-two">NEXT ACTION <b>↗</b></div></div>
       </section>
 
+      {% endif %}
       <div class="home-stat-grid" aria-label="스쿼드 현황">
         <article><span>내 스쿼드 기준가</span><strong>{% if squad %}{{ squad.total }}<small>억 BP</small>{% else %}—{% endif %}</strong>{% if squad %}<p>{{ squad.formation }} · {{ squad.budget_status }}</p>{% endif %}</article>
         <article><span>지금 구매 검토</span><strong>{% if squad %}{{ squad.buy_count }}<small>명</small>{% else %}—{% endif %}</strong></article>

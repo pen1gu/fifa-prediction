@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -9,6 +10,8 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.crawler import MAX_STRONG, is_remote_image_url
@@ -60,6 +63,8 @@ from app.price_forecast import forecast_player
 from app.snapshots import PRICE_WATCH_INTERVAL, format_kst
 from app.squad_agent import format_eok, parse_goal, refresh_plan, set_plan_preferences, start_plan
 from app.squad_purchase import SquadPurchaseError, analyze_squad, fetch_squad, parse_feed_id
+from app.squad_products import official_catalog, recommend_products
+from app.player_research import research_view, refresh_research
 
 logger = logging.getLogger(__name__)
 _FORECAST_TTL = 600.0
@@ -69,6 +74,21 @@ templates = Jinja2Templates(
     directory=str(Path(__file__).resolve().parent.parent / "templates")
 )
 templates.env.filters["eok"] = format_eok
+
+
+def _short_bp(value: int | None) -> str:
+    if value is None:
+        return "미확인"
+    remaining = int(value)
+    parts = []
+    for unit, label in ((10**12, "조"), (10**8, "억"), (10**4, "만"), (1, "")):
+        count, remaining = divmod(remaining, unit)
+        if count:
+            parts.append(f"{count:,}{label}")
+    return " ".join(parts or ["0"]) + " BP"
+
+
+templates.env.filters["bp_short"] = _short_bp
 templates.env.globals["season_badge_url"] = season_badge_url
 KST = ZoneInfo("Asia/Seoul")
 VIEW_MIN_STRONG = 1
@@ -189,6 +209,19 @@ def datacenter_players_local(
             "detail_prefix": "/datacenter/players",
         },
     )
+
+
+@router.get("/datacenter/api/player-research")
+def player_research_data():
+    return research_view()
+
+
+@router.post("/datacenter/api/player-research/refresh", status_code=202)
+def player_research_refresh():
+    view = research_view()
+    if (view.get('status') or {}).get('status') != 'running':
+        threading.Thread(target=refresh_research, daemon=True, name='player-research').start()
+    return {"status": "running"}
 
 
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -507,6 +540,30 @@ def datacenter_squad_purchase(request: Request, feed_id: str = Query(default="",
         except SquadPurchaseError as exc:
             context["error"] = str(exc)
     return _page(request, "datacenter/squad_purchase.html", context)
+
+
+class SquadProductCard(BaseModel):
+    name: str = Field(max_length=80)
+    season: str = Field(max_length=32)
+    strong: int = Field(ge=1, le=13)
+    price: int | None = Field(default=None, gt=0, le=10**20)
+    held: bool = False
+
+
+class SquadProductGoal(BaseModel):
+    cards: list[SquadProductCard] = Field(min_length=1, max_length=11)
+    owned_bp: int = Field(default=0, ge=0, le=10**20)
+    fc_budget: int | None = Field(default=None, ge=0, le=10**9)
+    fallback_bp_per_fc: int = Field(default=80_000, ge=1, le=10**9)
+
+
+@router.post("/datacenter/api/squad-products")
+def squad_product_recommendations(goal: SquadProductGoal):
+    try:
+        catalog = official_catalog()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=503, detail="공식 상점 정보를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요.")
+    return recommend_products([card.model_dump() for card in goal.cards], goal.owned_bp, goal.fc_budget, catalog, goal.fallback_bp_per_fc)
 
 
 @router.post("/datacenter/squad-purchase/agent", response_class=HTMLResponse)

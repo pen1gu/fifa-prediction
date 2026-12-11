@@ -24,6 +24,12 @@ CHANNEL_NAMES = {
     "yr": "양라",
 }
 
+# Verified public channel IDs, used for YouTube upload feeds.
+CHANNEL_IDS = {'mj': 'UCOkcOkbHc0nf5L2Q6awTKIA', 'bank': 'UCs2DsCiHInQwzJtKSph5QzQ', 'buk': 'UCww-2GeMq7TDLopZevRN9sw', 'girl': 'UCpX86JOUhnrzG7MK8e8Gjbw', 'pk': 'UCl402YYy7RcH7PBI3npmGPQ', 'info': 'UCxPMcxq7WJ32M3lnFn58Cpg', 'bk': 'UCxo1c0ZnF6lSlSKNql-lm1g', 'yr': 'UCN8YcyYvYIrtLcwyT-KqbNg', 'bong': 'UCxRlvng0zVoyEBhutAuXfzQ', 'seong': 'UCQiHHIHAHdlQXYB8cwdMtzA', 'wonder': 'UCheBLGUzyn_bW-ett0W16cw'}
+
+CHANNELS.update({'bong': ('https://www.youtube.com/channel/UCxRlvng0zVoyEBhutAuXfzQ', 'https://yt3.googleusercontent.com/qrST8YvZozcxpBeNW7pQNu6TGyYwwmWfTKMNLcX5emqzQAjPc7wt8mYUfuYsAOEp3WA9POmw=s900-c-k-c0x00ffffff-no-rj'), 'seong': ('https://www.youtube.com/@JungSeongMin', 'https://yt3.googleusercontent.com/4-6GXZSSFMFS31dHZTJkqrhiv7aP_PzM_nIBsBagIkFWCoWLXEpdS7OnuL8FWgoCeow5uMdJ=s900-c-k-c0x00ffffff-no-rj'), 'wonder': ('https://www.youtube.com/channel/UCheBLGUzyn_bW-ett0W16cw', 'https://yt3.googleusercontent.com/NPRMx168STU3Y-TVdxC1AAbLq3duvXCmDaZ4UqJmqoChCYRAi8wUJGGVbvs0KiBGgDToUst6ww=s900-c-k-c0x00ffffff-no-rj')})
+CHANNEL_NAMES.update({'bong': '유봉훈', 'seong': '정성민 Seong Min', 'wonder': 'wonder08 원더08'})
+
 PLAYER_PHOTOS = {
     "음바페": "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/playersAction/p854231747_26.png",
     "리베리": "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/playersAction/p877156616.png",

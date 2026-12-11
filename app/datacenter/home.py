@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from app.datacenter.present import chart_price_points, price_point_anchor
 from app.squad_agent import format_eok
+from app.squad_value import weekly_squad_index
 
 KST = ZoneInfo("Asia/Seoul")
 ACTION_ORDER = {"보유 재검토": 0, "구매 검토": 1, "지금 검토": 1, "구매 관망": 2, "1~3일 관망": 2}
@@ -196,6 +197,7 @@ def build_home(plan, watches: list, judgments: list, notices: list, token: str |
             break
     return {
         "squad": squad,
+        "team_index": weekly_squad_index(report),
         "market_chart": _chart(watches[0]) if watches else None,
         "watch_count": len(watches),
         "latest_moves": latest,

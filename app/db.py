@@ -44,6 +44,14 @@ class Base(DeclarativeBase):
     pass
 
 
+class ResearchSnapshot(Base):
+    __tablename__ = "research_snapshots"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Player(Base):
     __tablename__ = "players"
 

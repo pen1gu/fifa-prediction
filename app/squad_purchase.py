@@ -2,11 +2,14 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from app.crawler import CrawlError, PLAYERS_ACTION_CDN_BASE, fetch_player_price, parse_player_price
+from app.squad_value import official_squad_history
 
 FEED_URL = "https://fconline.nexon.com/squadmakerapi/SquadMakerFeedProc"
 FEED_ID = re.compile(r"[A-Za-z0-9]{8,32}\Z")
@@ -28,6 +31,10 @@ class PurchaseCard:
     verdict: str
     reason: str
     change_pct: float | None
+    price_points: list[dict] = field(default_factory=list)
+    grade_prices: list[dict] = field(default_factory=list)
+    salary: int | None = None
+    ovr: int | None = None
 
 
 def parse_feed_id(value: str) -> str:
@@ -82,6 +89,13 @@ def _player(card: dict) -> dict | None:
         "strong": strong,
         "price": _number(card.get("price")),
         "photo_url": _player_image_url(card),
+        "salary": _number(card.get("pay")),
+        "ovr": _number(card.get("ovr")),
+        "grade_prices": [
+            {"strong": grade, "price": price}
+            for grade, raw in enumerate(card.get("eachPrice") or [])
+            if 1 <= grade <= 13 and (price := _number(raw)) is not None
+        ],
     }
 
 
@@ -98,19 +112,41 @@ def _player_image_url(card: dict) -> str | None:
 
 def judge_purchase(price: int | None, points: list[dict]) -> tuple[str, str, float | None]:
     values = [p.get("value") for p in points if isinstance(p, dict)]
-    values = [v for v in values if isinstance(v, int) and v > 0]
-    if price is None or len(values) < 5:
+    values = [v for v in values if type(v) is int and v > 0]
+    if price is None or price <= 0 or len(values) < 5:
         return "판단 보류", "비교할 최근 시세가 부족합니다.", None
     recent = values[-7:]
     previous = recent[0]
-    change = round((recent[-1] - previous) / previous * 100, 1)
+    change = (recent[-1] - previous) / previous * 100
     low, high = min(recent), max(recent)
     position = (price - low) / (high - low) if high > low else 0.5
     if change <= -5 and position <= 0.4:
-        return "지금 검토", "최근 하락했고 관측 구간의 낮은 가격대입니다.", change
+        return "지금 검토", "최근 하락했고 관측 구간의 낮은 가격대입니다.", round(change, 1)
     if change >= 5 or position >= 0.8:
-        return "1~3일 관망", "최근 상승했거나 관측 구간의 높은 가격대입니다.", change
-    return "가격 확인", "최근 가격대가 중간 수준입니다. 매물과 거래량을 확인하세요.", change
+        return "1~3일 관망", "최근 상승했거나 관측 구간의 높은 가격대입니다.", round(change, 1)
+    return "가격 확인", "최근 가격대가 중간 수준입니다. 매물과 거래량을 확인하세요.", round(change, 1)
+
+
+def recent_price_points(points: list[dict], *, today: date | None = None) -> list[dict]:
+    """Order official month/day observations across year boundaries; never fill gaps."""
+    today = today or datetime.now(ZoneInfo("Asia/Seoul")).date()
+    dated = {}
+    for point in points:
+        if not isinstance(point, dict) or type(point.get("value")) is not int or point["value"] <= 0:
+            continue
+        label = str(point.get("label", ""))
+        try:
+            if re.fullmatch(r"\d{1,2}\.\d{1,2}", label):
+                month, day = map(int, label.split("."))
+                year = today.year - ((month, day) > (today.month, today.day))
+                observed = date(year, month, day)
+            else:
+                observed = date.fromisoformat(label)
+        except ValueError:
+            continue
+        if today - timedelta(days=29) <= observed <= today:
+            dated[observed] = {"label": observed.isoformat(), "value": point["value"]}
+    return [dated[key] for key in sorted(dated)]
 
 
 def _analyze_card(card: dict) -> PurchaseCard:
@@ -119,8 +155,9 @@ def _analyze_card(card: dict) -> PurchaseCard:
         points = parse_player_price(fetch_player_price(card["spid"], card["strong"]))["points"]
     except (CrawlError, KeyError, ValueError):
         pass
-    verdict, reason, change = judge_purchase(card["price"], points)
-    return PurchaseCard(**card, verdict=verdict, reason=reason, change_pct=change)
+    history = recent_price_points(points)
+    verdict, reason, change = judge_purchase(card["price"], history)
+    return PurchaseCard(**card, verdict=verdict, reason=reason, change_pct=change, price_points=history)
 
 
 def analyze_squad(info: dict) -> dict:
@@ -137,4 +174,5 @@ def analyze_squad(info: dict) -> dict:
         "priced_count": len(priced),
         "buy_count": sum(card.verdict == "지금 검토" for card in cards),
         "wait_count": sum(card.verdict == "1~3일 관망" for card in cards),
+        "value_history": official_squad_history(info, sum(priced) if len(priced) == len(cards) and cards else None),
     }
