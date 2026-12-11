@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>에이전트 브리핑 | FC Insight</title>
+  <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+  <link rel="stylesheet" href="/static/datacenter/home.css">
+</head>
+<body class="dc-body">
+<div class="app-shell">
+  {% include "datacenter/nav.html" %}
+  <main class="app-main home-page">
+    <div class="home-content">
+      <header class="home-heading">
+        <div><span class="home-kicker"><i></i> FC INSIGHT AGENT</span><h1>오늘의 시세, <span>다음 행동까지.</span></h1></div>
+        <time>{{ today }}</time>
+      </header>
+      {% if error %}<p class="home-error" role="alert">{{ error }}</p>{% endif %}
+
+      <section class="home-hero" aria-labelledby="home-hero-title">
+        <div class="home-hero-copy">
+          <span class="home-hero-label"><i></i> AGENT BRIEFING <small>최근 점검 결과</small></span>
+          {% if squad %}
+          <h2 id="home-hero-title">{{ squad.name }}<br><em>{{ squad.status }}</em></h2>
+          <p>{{ squad.summary }}</p>
+          <div class="home-hero-actions"><a class="home-primary" href="{{ squad.href }}">내 스쿼드 점검 보기</a><a class="home-secondary" href="/datacenter/squad-purchase">다른 스쿼드 등록</a></div>
+          {% else %}
+          <h2 id="home-hero-title">내 스쿼드를 등록하고<br><em>구매 타이밍을 확인하세요.</em></h2>
+          
+          <div class="home-hero-actions"><a class="home-primary" href="/datacenter/squad-purchase">스쿼드 점검 시작</a><a class="home-secondary" href="/datacenter/players">선수 시세 둘러보기</a></div>
+          {% endif %}
+        </div>
+        <div class="home-hero-visual" aria-hidden="true"><div class="home-orbit home-orbit-one"></div><div class="home-orbit home-orbit-two"></div><div class="home-orbit-core"><span>FC</span><strong>AI</strong></div><div class="home-visual-note home-visual-note-one">PRICE SIGNAL <b>●</b></div><div class="home-visual-note home-visual-note-two">NEXT ACTION <b>↗</b></div></div>
+      </section>
+
+      <div class="home-stat-grid" aria-label="스쿼드 현황">
+        <article><span>내 스쿼드 기준가</span><strong>{% if squad %}{{ squad.total }}<small>억 BP</small>{% else %}—{% endif %}</strong>{% if squad %}<p>{{ squad.formation }} · {{ squad.budget_status }}</p>{% endif %}</article>
+        <article><span>지금 구매 검토</span><strong>{% if squad %}{{ squad.buy_count }}<small>명</small>{% else %}—{% endif %}</strong></article>
+        <article><span>보유 선수</span><strong>{% if squad %}{{ squad.held_count }}<small>명</small>{% else %}—{% endif %}</strong></article>
+        <article><span>다음 확인</span><strong class="home-stat-date">{% if squad %}{{ squad.next_check_at[5:] }}{% else %}—{% endif %}</strong>{% if squad %}<p>마지막 점검 {{ squad.checked_at }}</p>{% endif %}</article>
+      </div>
+
+      <div class="home-dashboard-grid">
+        <section class="home-panel home-squad-panel" aria-labelledby="home-squad-title">
+          <div class="home-panel-head"><div><span class="home-section-label">MY SQUAD</span><h2 id="home-squad-title">내 스쿼드 변화</h2></div>{% if squad %}<a href="{{ squad.href }}">전체 보기</a>{% endif %}</div>
+          {% if squad %}
+          <div class="home-breadth"><div><span>상승 {{ squad.up_count }}</span><span>하락 {{ squad.down_count }}</span></div><div class="home-breadth-bar"><i style="width: {{ squad.up_count * 100 / (squad.up_count + squad.down_count) if squad.up_count + squad.down_count else 50 }}%"></i></div></div>
+          <div class="home-player-list">
+            {% for card in squad.cards %}
+            <div class="home-player-row"><div class="home-player-photo"><span>{{ card.name[:1] }}</span>{% if card.photo_url %}<img src="{{ card.photo_url }}" alt="" loading="lazy" onerror="this.hidden=true">{% endif %}</div><div class="home-player-name"><strong>{{ card.name }}</strong><span>{{ card.season }} · {{ card.strong }}강{% if card.held %} · 보유 중{% endif %}</span></div><span class="home-change home-{{ card.trend }}">{{ card.change }}</span><details class="home-reason"><summary class="home-recommendation" aria-label="{{ card.name }}: {{ card.recommendation }} 판단 근거 보기">{{ card.recommendation }}<span aria-hidden="true">?</span></summary><div class="home-reason-popover" role="note"><strong>FC AGENT의 한마디</strong><p>{{ card.story }}</p>{% if card.sources %}<div class="home-story-sources"><span>확인한 자료</span>{% for source in card.sources %}{% if source.url %}<a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.type }} · {{ source.label }}</a>{% else %}<small>{{ source.type }} · {{ source.label }}</small>{% endif %}{% if '시즌 미확인' in source.scope %}<small>선수명 일치 · 시즌 적용 여부는 원문 확인</small>{% endif %}{% endfor %}</div>{% else %}<small>최근 7일간 선수명을 직접 언급한 발언·공지 없음 · 가격 기록 기준</small>{% endif %}</div></details></div>
+            {% endfor %}
+          </div>
+          {% if squad.alert %}<div class="home-agent-note"><span>AGENT NOTE</span><p>{{ squad.alert }}</p></div>{% endif %}
+          {% else %}
+          <div class="home-empty-squad"><strong>아직 연결된 스쿼드가 없어요</strong><a href="/datacenter/squad-purchase">스쿼드 등록하기</a></div>
+          {% endif %}
+        </section>
+
+        <div class="home-side-stack">
+          <section class="home-panel home-chart-panel" aria-labelledby="home-chart-title"><div class="home-panel-head"><div><span class="home-section-label">PRICE TRACKER</span><h2 id="home-chart-title">추적 시세 흐름</h2><p>추적 {{ watch_count }}명</p></div><a href="/datacenter/watches">추적 목록</a></div>
+            {% if market_chart %}<div class="home-chart-meta"><div><span>{{ market_chart.name }} · {{ market_chart.strong }}강</span><strong>{{ market_chart.latest_price }}<small>{{ market_chart.latest_unit }}</small></strong></div><b class="home-{{ market_chart.trend }}">{{ market_chart.change }}</b></div><a class="home-chart-link" href="{{ market_chart.href }}" aria-label="{{ market_chart.name }} 시세 상세 보기"><svg viewBox="0 0 520 156" preserveAspectRatio="none" role="img" aria-label="{{ market_chart.name }}의 최근 {{ market_chart.observations }}개 시세 관측값"><defs><linearGradient id="home-chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{{ '#477ac8' if market_chart.trend == 'down' else '#20b790' }}" stop-opacity=".25"/><stop offset="1" stop-color="{{ '#477ac8' if market_chart.trend == 'down' else '#20b790' }}" stop-opacity="0"/></linearGradient></defs><polygon points="{{ market_chart.area }}" fill="url(#home-chart-fill)"/><polyline points="{{ market_chart.line }}" fill="none" stroke="{{ '#477ac8' if market_chart.trend == 'down' else '#12a87c' }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg></a><div class="home-chart-axis"><span>{{ market_chart.first_label }}</span><span>{{ market_chart.last_label }}</span></div><p class="home-chart-note">마지막 수집 {{ market_chart.collected_at }} · {{ market_chart.observations }}개 관측값. FC 온라인 전체 시장 지수는 아닙니다.</p>
+            {% else %}<div class="home-chart-empty">가격 이력 없음</div>{% endif %}
+          </section>
+          <section class="home-panel home-move-panel" aria-labelledby="home-move-title"><div class="home-panel-head"><div><span class="home-section-label">MARKET RADAR</span><h2 id="home-move-title">최근 시세 신호</h2></div><a href="/datacenter/watches">전체 보기</a></div>{% if latest_moves %}<div class="home-move-list">{% for move in latest_moves %}<a href="{{ move.href }}"><span><strong>{{ move.name }}</strong><small>{{ move.strong }}강 · {{ move.date }} 판정</small></span><b class="home-{{ move.trend }}">{{ move.change }}</b></a>{% endfor %}</div>{% else %}<p class="home-move-empty">시세 판정 없음</p>{% endif %}</section>
+        </div>
+      </div>
+      {% if notices %}<section class="home-notices" aria-labelledby="home-notices-title"><div><span class="home-section-label">OFFICIAL UPDATE</span><h2 id="home-notices-title">최근 공식 공지</h2></div><div class="home-notice-links">{% for notice in notices %}<a href="{{ notice.url }}" target="_blank" rel="noopener noreferrer"><span>{{ notice.date }}</span><strong>{{ notice.title }}</strong></a>{% endfor %}</div></section>{% endif %}
+      <div class="home-bottom-links"><a href="/datacenter/notices"><span>OFFICIAL NEWS</span><strong>공식 공지 확인</strong></a><a href="/datacenter/talk"><span>CREATOR SIGNAL</span><strong>유튜버 시세 분석</strong></a></div>
+      <p class="home-disclaimer">시세 판단은 저장된 가격 관측값과 관련 자료를 기준으로 합니다. 실제 구매 전 매물과 거래량을 직접 확인하세요.</p>
+    </div>
+  </main>
+</div>
+</body>
+</html>

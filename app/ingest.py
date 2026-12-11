@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
+from app import player_store
 from app.crawler import (
     CrawlError,
     PlayerCard,
@@ -64,7 +65,7 @@ def ingest(name: str, strong: int | None = None) -> IngestResult:
         fetch_info=fetch_player_info,
     )
     crawled_at = datetime.now(timezone.utc)
-    inserted, updated = upsert_players(
+    inserted, updated = _store_players(
         [
             PlayerRow(
                 spid=card.spid,
@@ -85,6 +86,17 @@ def ingest(name: str, strong: int | None = None) -> IngestResult:
         updated=updated,
         ability_failed=ability_failed,
     )
+
+
+def _store_players(rows: list[PlayerRow]) -> tuple[int, int]:
+    """사진 주소와 가격을 채워 DB에 넣고, 같은 내용을 선수별 JSON에도 쓴다."""
+    completed = [player_store.complete_row(row) for row in rows]
+    result = upsert_players(completed)
+    try:
+        player_store.save_rows(completed)
+    except OSError:
+        logger.warning("선수 상세 JSON을 쓰지 못했습니다.", exc_info=True)
+    return result
 
 
 def attach_ability(
@@ -232,7 +244,7 @@ def refresh_player_grades(spid: int) -> int:
             if result is not None:
                 refreshed.append(result)
     if refreshed:
-        upsert_players(refreshed)
+        _store_players(refreshed)
     logger.info("선수 상세 갱신 spid=%s grades=%s", spid, len(refreshed))
     return len(refreshed)
 
@@ -306,7 +318,7 @@ def _blank_grade(template: PlayerRow, strong: int, price: int | None) -> PlayerR
     return replace(
         template,
         strong=strong,
-        price=price if price is not None else template.price,
+        price=price,
         card_meta=meta,
     )
 
@@ -320,7 +332,7 @@ def backfill_details(strong: int) -> IngestResult:
         fetch_price=fetch_player_price,
         fetch_info=fetch_player_info,
     )
-    inserted, updated_count = upsert_players(updated)
+    inserted, updated_count = _store_players(updated)
     return IngestResult(
         fetched=len(updated),
         inserted=inserted,
@@ -373,7 +385,7 @@ def collect_card_details(
             return 0, 0, card.spid
         try:
             with save_lock:
-                inserted, updated = upsert_players([row])
+                inserted, updated = _store_players([row])
         except Exception:
             logger.warning(
                 "카드 상세 저장 실패 spid=%s name=%s",
@@ -481,5 +493,5 @@ def collect_player_grade(spid: int, strong: int) -> bool:
     if saved is None:
         logger.warning("선수 상세 수집 실패 spid=%s strong=%s", spid, strong)
         return False
-    upsert_players([replace(saved, crawled_at=datetime.now(timezone.utc))])
+    _store_players([replace(saved, crawled_at=datetime.now(timezone.utc))])
     return True

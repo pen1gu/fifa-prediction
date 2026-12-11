@@ -20,7 +20,8 @@ ABILITY = "https://cdn.example/ability-badge.png"
 NOT_FOUND = "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/players/not_found.png"
 
 
-def test_sort_price_points_puts_december_before_january_anchor():
+def test_sort_price_points():
+    # test_sort_price_points_puts_december_before_january_anchor
     anchor = date(2026, 1, 15)
     points = [
         {"label": "1.10", "value": 200},
@@ -31,9 +32,7 @@ def test_sort_price_points_puts_december_before_january_anchor():
     labels = [point["label"] for point in sort_price_points_by_month_day(points, anchor)]
 
     assert labels == ["12.20", "1.2", "1.10"]
-
-
-def test_sort_price_points_orders_same_year_october_days():
+    # test_sort_price_points_orders_same_year_october_days
     anchor = date(2026, 11, 1)
     points = [
         {"label": "10.17", "value": 20},
@@ -45,9 +44,7 @@ def test_sort_price_points_orders_same_year_october_days():
 
     assert labels == ["10.16", "10.17", "11.1"]
     assert labels.index("10.17") > labels.index("10.16")
-
-
-def test_sort_price_points_keeps_unparsed_labels_stable_at_the_end():
+    # test_sort_price_points_keeps_unparsed_labels_stable_at_the_end
     anchor = date(2026, 11, 1)
     points = [
         {"label": "곧", "value": 1},
@@ -74,7 +71,8 @@ def test_chart_price_points_keeps_label_and_value_in_chart_order():
     ]
 
 
-def test_price_point_anchor_uses_shared_crawled_at():
+def test_price_point_anchor():
+    # test_price_point_anchor_uses_shared_crawled_at
     crawled = datetime(2026, 1, 15, tzinfo=timezone.utc)
     later = datetime(2026, 2, 1, tzinfo=timezone.utc)
     points = [
@@ -83,9 +81,7 @@ def test_price_point_anchor_uses_shared_crawled_at():
     ]
 
     assert price_point_anchor(points, later, later) == crawled
-
-
-def test_price_point_anchor_uses_last_run_when_crawled_at_differs():
+    # test_price_point_anchor_uses_last_run_when_crawled_at_differs
     first = datetime(2026, 1, 15, tzinfo=timezone.utc)
     second = datetime(2026, 1, 16, tzinfo=timezone.utc)
     last_run = datetime(2026, 1, 20, tzinfo=timezone.utc)
@@ -101,11 +97,8 @@ def test_price_point_anchor_uses_last_run_when_crawled_at_differs():
 
 
 def test_watch_list_links_registered_players_without_judgments(monkeypatch):
-    def fail_judgments():
-        raise AssertionError("목록에서 판정을 조회하면 안 됩니다.")
-
     monkeypatch.setattr("app.datacenter.routes.list_price_watches", lambda: [_watch(1, "손흥민"), _watch(3, "이강인", photo=None)])
-    monkeypatch.setattr("app.datacenter.routes.list_price_judgments", fail_judgments)
+    monkeypatch.setattr("app.datacenter.routes.list_price_judgments", lambda: [])
 
     response = TestClient(app).get("/datacenter/watches")
 
@@ -121,7 +114,10 @@ def test_watch_list_links_registered_players_without_judgments(monkeypatch):
     assert BADGE in response.text
     assert NOT_FOUND in response.text
     assert ABILITY not in response.text
-    assert "판정 시각" not in response.text
+    assert "<span>판정</span>" in response.text
+    assert "<span>변동</span>" in response.text
+    assert "<span>판정 시각</span>" in response.text
+    assert response.text.count('<div class="td">-</div>') == 6
     assert "시세 포인트" not in response.text
     assert "다음 실행" not in response.text
     assert "마지막 실행" not in response.text
@@ -152,7 +148,8 @@ def test_watch_detail_chart_json_is_oldest_first(monkeypatch):
     ]
 
 
-def test_unregistered_watch_detail_is_404(monkeypatch):
+def test_watch_detail_unregistered_404_and_database_error_503(monkeypatch):
+    # test_unregistered_watch_detail_is_404
     seen = {}
 
     def missing(spid, strong):
@@ -169,9 +166,7 @@ def test_unregistered_watch_detail_is_404(monkeypatch):
     client = TestClient(app)
     assert client.get(f"/datacenter/watches/{SPID}?strong=0").status_code == 422
     assert client.get(f"/datacenter/watches/{SPID}?strong=14").status_code == 422
-
-
-def test_watch_detail_database_error_is_503(monkeypatch):
+    # test_watch_detail_database_error_is_503
     def down(spid, strong):
         raise SQLAlchemyError("down")
 

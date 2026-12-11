@@ -11,6 +11,9 @@ from bs4 import BeautifulSoup
 from app.datacenter.nexon_proxy import DEFAULT_REFERER, DEFAULT_USER_AGENT, NEXON_ORIGIN
 
 PLAYERS_ACTION_CDN_BASE = "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common/"
+PLAYER_NOT_FOUND_URL = PLAYERS_ACTION_CDN_BASE + "players/not_found.png"
+_BP_UNITS = {"조": 10**12, "억": 10**8, "만": 10**4}
+_BP_TOKEN = re.compile(r"([0-9][0-9,]*)\s*(조|억|만)?")
 
 PLAYER_LIST_URL = f"{NEXON_ORIGIN}/datacenter/PlayerList"
 PLAYER_ABILITY_URL = f"{NEXON_ORIGIN}/datacenter/PlayerAbility"
@@ -254,6 +257,27 @@ def parse_card_meta(unit) -> dict:
         "season_img": season_img,
         "bp_by_strong": bp_by_strong,
     }
+
+
+def player_action_photo_url(spid: int) -> str:
+    return f"{PLAYERS_ACTION_CDN_BASE}playersAction/p{spid}.png"
+
+
+def player_face_photo_url(spid: int) -> str:
+    # 액션 이미지가 없는 카드는 spid 뒤 여섯 자리 선수 번호의 기본 얼굴로 넘어간다.
+    return f"{PLAYERS_ACTION_CDN_BASE}players/p{spid % 1000000}.png"
+
+
+def parse_bp_text(text: object) -> int | None:
+    """'16억 4,000만' 같은 BP 표기를 정수로 바꾼다. 읽지 못하면 None."""
+    if not isinstance(text, str):
+        return None
+    total = 0
+    found = False
+    for number, unit in _BP_TOKEN.findall(text):
+        total += int(number.replace(",", "")) * _BP_UNITS.get(unit, 1)
+        found = True
+    return total if found and total > 0 else None
 
 
 def _player_photo_url(unit) -> str | None:

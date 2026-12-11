@@ -2,14 +2,14 @@
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=1200">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>시세 알림 | 데이터센터</title>
     <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
 <body class="dc-body">
 <div class="app-shell">
 {% include "datacenter/nav.html" %}
-<div class="app-main">
+<div class="app-main" role="main">
 <header class="dc-header">
     <h1>시세 알림</h1>
 </header>
@@ -23,6 +23,9 @@
     <span>선수</span>
     <span>강화</span>
     <span>현재가</span>
+    <span>판정</span>
+    <span>변동</span>
+    <span>판정 시각</span>
 </div>
 <div class="player_list dc-watch-list">
     {% for watch in watches %}
@@ -48,6 +51,9 @@
             </div>
             <div class="td">{{ watch.strong }}강</div>
             <div class="td td_ar_bp"><span class="bp-active">{{ watch.last_current_text }}</span></div>
+            <div class="td">{{ watch.verdict }}</div>
+            <div class="td">{{ watch.pct }}</div>
+            <div class="td">{{ watch.judged_at }}</div>
         </div>
     </a>
     {% endfor %}

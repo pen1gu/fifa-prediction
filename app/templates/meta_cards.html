@@ -25,7 +25,6 @@
     <table>
         <thead>
         <tr>
-            <th>spid</th>
             <th>선수</th>
             <th>시즌</th>
         </tr>
@@ -33,7 +32,6 @@
         <tbody>
         {% for card in cards %}
         <tr>
-            <td>{{ card.spid }}</td>
             <td>{{ card.name }}</td>
             <td>{% if card.season_img %}<img src="{{ card.season_img }}" alt="" width="40">{% endif %} {{ card.season }}</td>
         </tr>

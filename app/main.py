@@ -1,4 +1,5 @@
-from decimal import Decimal
+import logging
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import player_store
 from app.crawler import DAILY_KINDS, MAX_STRONG, is_remote_image_url
 from app.datacenter.present import season_badge_url
 from app.datacenter.routes import router as datacenter_router
@@ -24,6 +26,7 @@ from app.db import (
     list_user_alerts,
     search_cards,
 )
+from app.seed import CRAWLED_TABLES, SEED_DIRECTORY, load_seed
 from app.snapshots import format_kst
 
 app = FastAPI(title="FC 온라인 시세")
@@ -31,6 +34,20 @@ templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "tem
 static_dir = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 app.include_router(datacenter_router)
+logger = logging.getLogger(__name__)
+
+
+@app.on_event("startup")
+def sync_crawled_seed() -> None:
+    # 크롤링 결과는 data/seed JSON에 쌓이므로 시작할 때 DB에 다시 넣는다.
+    try:
+        load_seed(SEED_DIRECTORY, tables=CRAWLED_TABLES)
+    except Exception:
+        logger.exception("크롤링 시드를 DB에 넣지 못했습니다.")
+    try:
+        player_store.load_into_db()
+    except Exception:
+        logger.exception("선수 상세 JSON을 DB에 넣지 못했습니다.")
 
 KST = ZoneInfo("Asia/Seoul")
 VIEW_MIN_STRONG = 1
@@ -118,9 +135,8 @@ _CARD_EMPTY = "적재된 카드가 없습니다. poetry run python scripts/load_
 _NOTICE_EMPTY = "수집된 공지가 없습니다. poetry run python scripts/load_notices.py"
 _TALK_EMPTY = "수집된 변수가 없습니다. poetry run python scripts/load_talk.py"
 _DAILY_EMPTY = "수집된 스냅샷이 없습니다. poetry run python scripts/load_daily.py"
-_WATCH_EMPTY = "등록된 시세가 없습니다. poetry run python scripts/register_price_watch.py --spid 864200104 --strong 1"
-_ALERT_USER = "user_id가 없거나 잘못되었습니다. /alerts?user_id=1 형식으로 여세요."
-_ALERT_EMPTY = "받은 알림이 없습니다."
+_WATCH_EMPTY = "등록된 시세가 없습니다."
+_ALERT_EMPTY = "최근 수신된 데이터가 없습니다."
 _USER_ID_MAX = 9223372036854775807
 
 
@@ -341,7 +357,7 @@ def alerts(request: Request, user_id: str | None = None):
         return _board(
             request,
             "alerts.html",
-            {"alerts": [], "message": _ALERT_USER, "error": None},
+            {"alerts": [], "message": _ALERT_EMPTY, "error": None},
         )
     try:
         rows = list_user_alerts(parsed)
@@ -452,12 +468,18 @@ def _talk_direction(value: str) -> str:
     return value
 
 
+def _ui_decimal(value: Decimal) -> str:
+    number = value if isinstance(value, Decimal) else Decimal(str(value))
+    text = format(number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
 def _signed_pct(value: Decimal | None) -> str:
     if value is None:
         return "-"
-    number = format(value, "f")
-    if "." in number:
-        number = number.rstrip("0").rstrip(".")
+    number = _ui_decimal(value)
     if value > 0 and not number.startswith("+"):
         number = f"+{number}"
     return f"{number}%"
@@ -538,7 +560,4 @@ def _money(value: int | None) -> str:
 def _pct_text(value: Decimal | None) -> str:
     if value is None:
         return "-"
-    text = format(value, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return f"{text}%"
+    return f"{_ui_decimal(value)}%"

@@ -20,7 +20,8 @@ def _kst(year: int, month: int, day: int, hour: int = 12) -> datetime:
     return datetime(year, month, day, hour, tzinfo=KST)
 
 
-def test_judge_surge_includes_twenty_and_above():
+def test_judge_verdict_thresholds():
+    # test_judge_surge_includes_twenty_and_above
     fetched = _kst(2026, 10, 17)
     exactly = judge_price_move([("10.16", 100), ("10.17", 120)], fetched)
     above = judge_price_move([("10.16", 1000), ("10.17", 1500)], fetched)
@@ -28,9 +29,7 @@ def test_judge_surge_includes_twenty_and_above():
     assert exactly.pct == Decimal("20")
     assert above.verdict == "급등"
     assert above.pct == Decimal("50")
-
-
-def test_judge_crash_includes_minus_twenty_and_below():
+    # test_judge_crash_includes_minus_twenty_and_below
     fetched = _kst(2026, 10, 17)
     exactly = judge_price_move([("10.16", 100), ("10.17", 80)], fetched)
     below = judge_price_move([("10.16", 1000), ("10.17", 500)], fetched)
@@ -38,9 +37,7 @@ def test_judge_crash_includes_minus_twenty_and_below():
     assert exactly.pct == Decimal("-20")
     assert below.verdict == "급락"
     assert below.pct == Decimal("-50")
-
-
-def test_judge_flat_includes_exactly_five_percent():
+    # test_judge_flat_includes_exactly_five_percent
     fetched = _kst(2026, 10, 17)
     up = judge_price_move([("10.16", 1000), ("10.17", 1050)], fetched)
     down = judge_price_move([("10.16", 1000), ("10.17", 950)], fetched)
@@ -48,9 +45,7 @@ def test_judge_flat_includes_exactly_five_percent():
     assert up.pct == Decimal("5")
     assert down.verdict == "보합"
     assert down.pct == Decimal("-5")
-
-
-def test_judge_rise_and_fall_between_five_and_twenty():
+    # test_judge_rise_and_fall_between_five_and_twenty
     fetched = _kst(2026, 10, 17)
     rise = judge_price_move([("10.16", 1000), ("10.17", 1051)], fetched)
     near_surge = judge_price_move([("10.16", 1000), ("10.17", 1199)], fetched)
@@ -119,18 +114,6 @@ def test_judge_new_year_uses_previous_day_across_december():
 def test_judge_rejects_fetched_at_without_timezone():
     with pytest.raises(PriceSignalError):
         judge_price_move([("10.16", 100), ("10.17", 120)], datetime(2026, 10, 17, 12))
-
-
-def test_forecast_next_direction_returns_none_for_positive_price():
-    assert forecast_next_direction(1) is None
-    assert forecast_next_direction(1000) is None
-    assert forecast_next_direction(0) is None
-    assert forecast_next_direction(1000) != "보합"
-
-
-def test_forecast_next_direction_rejects_negative_price():
-    with pytest.raises(ValueError):
-        forecast_next_direction(-1)
 
 
 def test_alert_opens_only_for_surge_or_crash_and_only_once():

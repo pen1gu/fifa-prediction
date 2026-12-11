@@ -1,92 +1,58 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=1200">
-    <title>공지 | 데이터센터</title>
-    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>공식 공지 | FC Insight</title>
+  <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
-<body class="dc-body">
+<body class="dc-body content-page">
 <div class="app-shell">
 {% include "datacenter/nav.html" %}
 <div class="app-main">
-<header class="dc-header">
-    <h1>공지</h1>
-    <p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p>
-</header>
-
-{% if error %}
-<div class="dc-error">{{ error }}</div>
-{% elif message %}
-<div class="dc-empty">{{ message }}</div>
-{% else %}
-<main class="dc-detail">
+  <header class="dc-header content-hero notice-hero">
+    <div class="dc-eyebrow">FC INSIGHT / OFFICIAL NEWS</div>
+    <h1>시장에 영향을 주는<br><span>공식 소식</span></h1>
+    
+    <div class="content-hero-meta"><span>수집된 공지 <strong>{{ notices|length }}</strong></span><span>출처 <strong>넥슨 FC 온라인</strong></span></div>
+  </header>
+  <main class="content-main">
+    <div class="content-toolbar"><div><span class="dc-eyebrow">OFFICIAL UPDATES</span><h2>공지 모아보기</h2></div><p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p></div>
+    {% if error %}<div class="dc-error" role="alert">{{ error }}</div>
+    {% elif message %}<div class="dc-empty">{{ message }}</div>
+    {% else %}
+    <div class="notice-feed">
     {% for notice in notices %}
-    <article class="dc-panel">
-        <h2 class="dc-title"><a href="{{ notice.source_url }}">{{ notice.title }}</a></h2>
-        <p class="dc-meta-line">{{ notice.source_url }}</p>
-        <p class="dc-meta-line">게시 {{ notice.posted_at }} · 수집 {{ notice.crawled_at }}</p>
-        {% if notice.interpretation %}
-        {% if notice.interpretation.summary %}
-        <div class="dc-prose">{{ notice.interpretation.summary }}</div>
-        {% endif %}
-        {% if notice.interpretation.periods %}
-        <div class="dc-table-wrap">
-            <table class="dc-table">
-                <thead>
-                <tr>
-                    <th>기간</th>
-                    <th>시작</th>
-                    <th>종료</th>
-                </tr>
-                </thead>
-                <tbody>
-                {% for period in notice.interpretation.periods %}
-                <tr>
-                    <td>{{ period.label }}</td>
-                    <td>{{ period.start }}</td>
-                    <td>{{ period.end }}</td>
-                </tr>
-                {% endfor %}
-                </tbody>
-            </table>
+      <article class="notice-card">
+        <div class="notice-card-main">
+          <div class="notice-topline"><span class="official-chip">FC ONLINE 공식</span><span>{{ notice.posted_at }}</span></div>
+          <h3><a href="{{ notice.source_url }}" target="_blank" rel="noopener noreferrer">{{ notice.title }}</a></h3>
+          <p class="notice-excerpt">{% if notice.interpretation and notice.interpretation.summary %}{{ notice.interpretation.summary }}{% else %}{{ notice.body[:180] }}{% endif %}</p>
+          <div class="notice-actions"><a href="{{ notice.source_url }}" target="_blank" rel="noopener noreferrer">원문 보기</a><span>수집 {{ notice.crawled_at }}</span></div>
         </div>
-        {% endif %}
-        {% if notice.interpretation.items %}
-        <div class="dc-table-wrap">
-            <table class="dc-table">
-                <thead>
-                <tr>
-                    <th>구성</th>
-                    <th>기준</th>
-                    <th>보상</th>
-                </tr>
-                </thead>
-                <tbody>
-                {% for item in notice.interpretation.items %}
-                <tr>
-                    <td>{{ item.name }}</td>
-                    <td>{{ item.per }}</td>
-                    <td>{{ item.reward }}</td>
-                </tr>
-                {% endfor %}
-                </tbody>
-            </table>
+        <div class="notice-visual">
+          {% if notice.images %}<img src="{{ notice.images[0] }}" alt="{{ notice.title }} 공지 이미지" loading="lazy" onerror="this.hidden=true">
+          {% else %}<span>FC ONLINE</span><strong>OFFICIAL<br>NEWS</strong><i aria-hidden="true">F</i>{% endif %}
         </div>
-        {% endif %}
-        {% endif %}
-        <div class="dc-prose">{{ notice.body }}</div>
-        {% if notice.images %}
-        <div class="dc-images">
-            {% for url in notice.images %}
-            <img src="{{ url }}" alt="">
-            {% endfor %}
-        </div>
-        {% endif %}
-    </article>
+        <details class="notice-details">
+          <summary>상세 내용과 이벤트 정보 보기</summary>
+          <div class="notice-detail-body">
+            {% if notice.interpretation and notice.interpretation.periods %}
+            <h4>적용 기간</h4><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>기간</th><th>시작</th><th>종료</th></tr></thead><tbody>{% for period in notice.interpretation.periods %}<tr><td>{{ period.label }}</td><td>{{ period.start }}</td><td>{{ period.end }}</td></tr>{% endfor %}</tbody></table></div>
+            {% endif %}
+            {% if notice.interpretation and notice.interpretation.items %}
+            <h4>구성 및 보상</h4><div class="dc-table-wrap"><table class="dc-table"><thead><tr><th>구성</th><th>기준</th><th>보상</th></tr></thead><tbody>{% for item in notice.interpretation.items %}<tr><td>{{ item.name }}</td><td>{{ item.per }}</td><td>{{ item.reward }}</td></tr>{% endfor %}</tbody></table></div>
+            {% endif %}
+            <h4>공지 본문</h4><div class="dc-prose">{{ notice.body }}</div>
+            {% if notice.images|length > 1 %}<div class="notice-gallery">{% for url in notice.images[1:] %}<img src="{{ url }}" alt="{{ notice.title }} 추가 이미지" loading="lazy" onerror="this.hidden=true">{% endfor %}</div>{% endif %}
+          </div>
+        </details>
+      </article>
     {% endfor %}
-</main>
-{% endif %}
+    </div>
+    {% endif %}
+    
+  </main>
 </div>
 </div>
 </body>

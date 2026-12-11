@@ -20,20 +20,45 @@ from sqlalchemy.orm import Session
 from app.db import Base, database_url
 
 _INSERT_CHUNK = 3000
+SEED_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "seed"
+# 크롤링으로 갱신해 JSON에 저장하는 테이블. 앱은 시작할 때 이 JSON을 DB에 다시 넣는다.
+CRAWLED_TABLES = (
+    "notices",
+    "notice_schedule",
+    "talk_events",
+    "talk_quotes",
+    "talk_schedule",
+    "price_watches",
+    "price_points",
+    "price_judgments",
+    "price_alerts",
+    "alert_inbox",
+    "daily_snapshots",
+)
 
 
 class SeedError(Exception):
     pass
 
 
-def export_seed(directory: Path) -> dict[str, int]:
+def _tables(names: tuple[str, ...] | None) -> list:
+    tables = list(Base.metadata.sorted_tables)
+    if names is None:
+        return tables
+    unknown = set(names) - {table.name for table in tables}
+    if unknown:
+        raise SeedError(f"모르는 테이블입니다: {', '.join(sorted(unknown))}")
+    return [table for table in tables if table.name in names]
+
+
+def export_seed(directory: Path, tables: tuple[str, ...] | None = None) -> dict[str, int]:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     engine = _seed_engine()
     try:
         counts: dict[str, int] = {}
         with Session(engine) as session:
-            for table in Base.metadata.sorted_tables:
+            for table in _tables(tables):
                 found = session.execute(select(table).order_by(*table.primary_key.columns)).mappings().all()
                 payload = [_serialize_row(table, row) for row in found]
                 _write_json(directory / f"{table.name}.json", payload)
@@ -43,19 +68,19 @@ def export_seed(directory: Path) -> dict[str, int]:
         engine.dispose()
 
 
-def load_seed(directory: Path) -> dict[str, int]:
+def load_seed(directory: Path, tables: tuple[str, ...] | None = None) -> dict[str, int]:
     directory = Path(directory)
-    missing = _missing_seed_files(directory)
+    selected = _tables(tables)
+    missing = [directory / f"{table.name}.json" for table in selected if not (directory / f"{table.name}.json").is_file()]
     if missing:
         listed = ", ".join(str(path) for path in missing)
         raise SeedError(f"시드 파일이 없습니다: {listed}")
-    tables = list(Base.metadata.sorted_tables)
     engine = _seed_engine()
     try:
         Base.metadata.create_all(engine)
         counts: dict[str, int] = {}
         with Session(engine) as session:
-            for table in tables:
+            for table in selected:
                 file_path = directory / f"{table.name}.json"
                 file_size_mb = file_path.stat().st_size / 1024 / 1024
                 
@@ -135,14 +160,6 @@ def deserialize_value(value: object, column_type: object) -> object:
             raise SeedError("숫자는 문자열이어야 합니다.")
         return Decimal(value)
     return value
-
-
-def _missing_seed_files(directory: Path) -> list[Path]:
-    return [
-        directory / f"{table.name}.json"
-        for table in Base.metadata.sorted_tables
-        if not (directory / f"{table.name}.json").is_file()
-    ]
 
 
 def _read_json_rows(path: Path, table_name: str) -> list:

@@ -1,6 +1,8 @@
 import base64
 import json
+import logging
 import os
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -11,6 +13,12 @@ from app.db import load_env_file
 DEFAULT_MODEL = "gemini-3.5-flash"
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _TIMEOUT = 90.0
+_CLASSIFY_TIMEOUT = 45.0
+# 429·503은 두 번까지 다시 보낸다.
+_RETRY_STATUSES = frozenset({429, 503})
+_RETRY_DELAYS = (2.0, 5.0)
+_sleep = time.sleep
+logger = logging.getLogger(__name__)
 _MAX_NOTICE_IMAGES = 6
 _MAX_IMAGE_BYTES = 4_000_000
 _EXTENSION_MIME = {
@@ -115,6 +123,29 @@ class GeminiRequestError(GeminiError):
     pass
 
 
+class GeminiQuotaError(GeminiRequestError):
+    pass
+
+
+class GeminiBusyError(GeminiRequestError):
+    pass
+
+
+class GeminiTimeoutError(GeminiRequestError):
+    pass
+
+
+# gemini-3.5-flash-lite는 thinkingBudget 0을 400으로 거절하므로 이 모델에는 보내지 않는다.
+_NO_THINKING_BUDGET_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+
+
+def _generation_config(model: str, schema: dict) -> dict:
+    config: dict = {"responseMimeType": "application/json", "responseSchema": schema}
+    if model not in _NO_THINKING_BUDGET_MODELS:
+        config["thinkingConfig"] = {"thinkingBudget": 0}
+    return config
+
+
 def classify_events(prompt: str) -> list[dict]:
     load_env_file()
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -123,26 +154,42 @@ def classify_events(prompt: str) -> list[dict]:
     model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": _RESPONSE_SCHEMA,
-            "thinkingConfig": {"thinkingBudget": 0},
-        },
+        "generationConfig": _generation_config(model, _RESPONSE_SCHEMA),
     }
-    try:
-        with httpx.Client(timeout=_TIMEOUT) as client:
-            response = client.post(
-                _ENDPOINT.format(model=model),
-                headers={"x-goog-api-key": api_key},
-                json=body,
+    return parse_events(_post_with_retry(_ENDPOINT.format(model=model), api_key, body))
+
+
+def _post_with_retry(url: str, api_key: str, body: dict, timeout: float = _CLASSIFY_TIMEOUT) -> dict:
+    attempts = len(_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                response = client.post(url, headers={"x-goog-api-key": api_key}, json=body)
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            logger.warning("Gemini status=%s attempt=%s/%s", status, attempt, attempts)
+            if status not in _RETRY_STATUSES:
+                raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+            failure: GeminiRequestError = (
+                GeminiQuotaError("Gemini 한도를 넘었습니다.")
+                if status == 429
+                else GeminiBusyError("Gemini가 혼잡합니다.")
             )
-            response.raise_for_status()
-            payload = response.json()
-    except GeminiRequestError:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
-    return parse_events(payload)
+            cause: Exception = exc
+        except httpx.TransportError as exc:
+            # 시간 초과와 연결 오류도 같은 재시도 횟수 안에서 다시 보낸다.
+            logger.warning("Gemini 연결 실패 error=%s attempt=%s/%s", type(exc).__name__, attempt, attempts)
+            failure = GeminiTimeoutError("Gemini 응답이 늦습니다.")
+            cause = exc
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Gemini 요청 실패 attempt=%s error=%s", attempt, type(exc).__name__)
+            raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+        if attempt == attempts:
+            raise failure from cause
+        _sleep(_RETRY_DELAYS[attempt - 1])
+    raise GeminiRequestError("Gemini 응답을 받지 못했습니다.")
 
 
 def interpret_notice(
@@ -161,24 +208,14 @@ def interpret_notice(
         with httpx.Client(timeout=_TIMEOUT) as client:
             parts = [{"text": _notice_prompt(title, posted_at, body)}]
             parts.extend(_inline_images(client, images))
-            response = client.post(
-                _ENDPOINT.format(model=model),
-                headers={"x-goog-api-key": api_key},
-                json={
-                    "contents": [{"role": "user", "parts": parts}],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "responseSchema": _NOTICE_SCHEMA,
-                        "thinkingConfig": {"thinkingBudget": 0},
-                    },
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
-    except GeminiRequestError:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
+    except httpx.HTTPError as exc:
         raise GeminiRequestError("Gemini 응답을 받지 못했습니다.") from exc
+    request = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": _generation_config(model, _NOTICE_SCHEMA),
+    }
+    # 503·429는 분류와 같은 횟수만큼 다시 보낸다. 한 번 실패로 해석을 비우지 않는다.
+    payload = _post_with_retry(_ENDPOINT.format(model=model), api_key, request, _TIMEOUT)
     parsed = parse_interpretation(payload)
     return {
         "summary": parsed["summary"],
@@ -201,7 +238,11 @@ def parse_events(payload: dict) -> list[dict]:
     events = decoded.get("events")
     if not isinstance(events, list):
         raise GeminiRequestError("Gemini 응답에 events가 없습니다.")
-    return [_parse_event(event) for event in events]
+    parsed = [_parse_event(event) for event in events]
+    kept = [event for event in parsed if event is not None]
+    if len(kept) != len(parsed):
+        logger.warning("Gemini 이벤트 %s건을 읽지 못해 뺐습니다.", len(parsed) - len(kept))
+    return kept
 
 
 def parse_interpretation(payload: dict) -> dict:
@@ -246,21 +287,28 @@ def _candidate_text(payload: dict) -> str:
     return text
 
 
-def _parse_event(event: object) -> dict:
+def _parse_event(event: object) -> dict | None:
+    # 규칙·출처·관련도가 없는 이벤트만 뺀다. 나머지 빠진 값은 기본값으로 채운다.
     if not isinstance(event, dict):
-        raise GeminiRequestError("Gemini 이벤트 형식이 아닙니다.")
-    missing = [field for field in _EVENT_FIELDS if field not in event]
-    if missing:
-        raise GeminiRequestError("필수 필드가 없습니다.")
+        return None
+    for field in ("rule_id", "source_tier", "relevance"):
+        value = event.get(field)
+        if not isinstance(value, str) or value.strip() == "":
+            return None
+    parsed: dict = {}
     for field in _STRING_FIELDS:
-        if not isinstance(event[field], str):
-            raise GeminiRequestError("필수 필드가 없습니다.")
+        value = event.get(field)
+        parsed[field] = value if isinstance(value, str) else ""
+    if parsed["incident_key"].strip() == "":
+        parsed["incident_key"] = parsed["rule_id"]
+    if parsed["influence"].strip() == "":
+        parsed["influence"] = "normal"
     for field in _TIME_FIELDS:
-        if event[field] is not None and not isinstance(event[field], str):
-            raise GeminiRequestError("필수 필드가 없습니다.")
-    if not isinstance(event["is_ad"], bool):
-        raise GeminiRequestError("필수 필드가 없습니다.")
-    return {field: event[field] for field in _EVENT_FIELDS}
+        value = event.get(field)
+        parsed[field] = value if isinstance(value, str) else None
+    ad = event.get("is_ad")
+    parsed["is_ad"] = ad is True or (isinstance(ad, str) and ad.strip().lower() == "true")
+    return {field: parsed[field] for field in _EVENT_FIELDS}
 
 
 def _notice_prompt(title: str, posted_at: datetime | None, body: str) -> str:

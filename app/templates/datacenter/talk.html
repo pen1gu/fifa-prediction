@@ -1,68 +1,64 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=1200">
-    <title>유튜버 시세 분석 | 데이터센터</title>
-    <link rel="stylesheet" href="/static/datacenter/datacenter.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>유튜버 시세 분석 | FC Insight</title>
+  <link rel="stylesheet" href="/static/datacenter/datacenter.css">
 </head>
-<body class="dc-body">
+<body class="dc-body content-page">
 <div class="app-shell">
 {% include "datacenter/nav.html" %}
 <div class="app-main">
-<header class="dc-header">
-    <h1>유튜버 시세 분석</h1>
-    <p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p>
-</header>
-
-{% if error %}
-<div class="dc-error">{{ error }}</div>
-{% elif message %}
-<div class="dc-empty">{{ message }}</div>
-{% else %}
-<main class="dc-detail">
+  <header class="dc-header content-hero">
+    <div class="dc-eyebrow">FC INSIGHT / CREATOR SIGNALS</div>
+    <h1>크리에이터가 본<br><span>시장의 움직임</span></h1>
+    
+    <div class="content-hero-meta"><span>이벤트 <strong>{{ events|length }}</strong></span><span>영상 의견 <strong>{{ quote_count }}</strong></span><span>참여 채널 <strong>{{ channel_count }}</strong></span></div>
+  </header>
+  <main class="content-main">
+    <div class="content-toolbar"><div><span class="dc-eyebrow">MARKET VOICES</span><h2>최근 분석</h2></div><p>마지막 수집 {{ last_run_at }} · 다음 확인 {{ next_run_at }}</p></div>
+    {% if error %}<div class="dc-error" role="alert">{{ error }}</div>
+    {% elif message %}<div class="dc-empty">{{ message }}</div>
+    {% else %}
+    <div class="event-feed">
     {% for event in events %}
-    <article class="dc-panel">
-        <h2 class="dc-title">{{ event.title }}{% if event.expected %} 예상{% endif %}</h2>
-        <p class="dc-meta-line">
-            {{ event.event_on }}
-            · {{ event.index_pct }}
-            · {% if event.source_url %}<a href="{{ event.source_url }}">{{ event.source_name }}</a>{% else %}{{ event.source_name }}{% endif %}
-        </p>
-        {% if event.detail %}
-        <div class="dc-prose">{{ event.detail }}</div>
-        {% endif %}
+      <article class="event-card">
+        <div class="event-header">
+          <div class="event-heading"><span class="event-date">{{ event.event_on }}</span>{% if event.expected %}<span class="event-pending">예상</span>{% endif %}<h3>{{ event.title }}</h3>{% if event.detail %}<p>{{ event.detail }}</p>{% endif %}</div>
+          <div class="event-metric"><span>시장 지수 변화</span><strong>{{ event.index_pct }}</strong></div>
+        </div>
+        <div class="event-source">근거 자료 · {% if event.source_url %}<a href="{{ event.source_url }}" target="_blank" rel="noopener noreferrer">{{ event.source_name }}</a>{% else %}{{ event.source_name }}{% endif %}</div>
         {% if event.quotes %}
-        <table class="dc-table">
-            <thead>
-            <tr>
-                <th>방향</th>
-                <th>채널</th>
-                <th>영상일</th>
-                <th>대상</th>
-                <th>인용</th>
-                <th>유튜브</th>
-            </tr>
-            </thead>
-            <tbody>
-            {% for quote in event.quotes %}
-            <tr>
-                <td>{{ quote.direction }}</td>
-                <td>{{ quote.channel_name }}</td>
-                <td>{{ quote.spoken_on }}</td>
-                <td>{{ quote.subject }}</td>
-                <td>{{ quote.quote }}</td>
-                <td><a href="{{ quote.video_url }}">{{ quote.video_title }}</a></td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        {% endif %}
-    </article>
+        <div class="quote-feed">
+        {% for quote in event.quotes %}
+          <article class="quote-card">
+            <div class="quote-main">
+              <div class="quote-topline">
+                <div class="creator-identity"><span class="creator-avatar"><span>{{ quote.channel_name[:1] }}</span>{% if quote.channel_avatar %}<img src="{{ quote.channel_avatar }}" alt="" loading="lazy" onerror="this.hidden=true">{% endif %}</span><span class="creator-name">{% if quote.channel_url %}<a href="{{ quote.channel_url }}" target="_blank" rel="noopener noreferrer">{{ quote.channel_name }}</a>{% else %}{{ quote.channel_name }}{% endif %}<small>{{ quote.spoken_on }} 영상</small></span></div>
+                <span class="direction-badge {{ 'direction-up' if quote.direction == '상승' else 'direction-down' if quote.direction == '하락' else '' }}">{{ quote.direction }}</span>
+              </div>
+              {% if quote.subject != '-' %}<span class="subject-chip">{{ quote.subject }}</span>{% endif %}
+              <blockquote>{{ quote.quote }}</blockquote>
+              <a class="video-text-link" href="{{ quote.video_url }}" target="_blank" rel="noopener noreferrer">영상에서 확인 · {{ quote.video_title }}</a>
+            </div>
+            {% if quote.video_thumbnail or quote.player_photo %}
+            <a class="quote-visual" href="{{ quote.video_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ quote.channel_name }} 영상 보기">
+              {% if quote.video_thumbnail %}<img class="video-thumb" src="{{ quote.video_thumbnail }}" alt="{{ quote.video_title }} 썸네일" loading="lazy" onerror="this.hidden=true">{% endif %}
+              {% if quote.player_photo %}<img class="player-cutout" src="{{ quote.player_photo }}" alt="{{ quote.subject }} 선수 이미지" loading="lazy" onerror="this.hidden=true">{% endif %}
+              <span class="play-mark" aria-hidden="true">▶</span>
+            </a>
+            {% endif %}
+          </article>
+        {% endfor %}
+        </div>
+        {% else %}<p class="event-no-quotes">연결된 영상 의견이 없습니다.</p>{% endif %}
+      </article>
     {% endfor %}
-</main>
-{% endif %}
-<p class="dc-summary">발언은 피온랩이 자동 자막에서 정리한 각 채널의 의견입니다.</p>
+    </div>
+    {% endif %}
+    <p class="content-footnote">출처 피온랩 자동 자막</p>
+  </main>
 </div>
 </div>
 </body>

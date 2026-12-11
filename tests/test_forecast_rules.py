@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-import pytest
 
 from app.forecast_rules import BASE_SCORES, ForecastFactor, add_factor, hold_forecast, score_events
 
@@ -64,7 +63,8 @@ def test_example_sums_to_weak_rise_and_drops_community():
     assert [factor.rule_id for factor in result.down_factors] == ["E-001"]
 
 
-def test_same_incident_keeps_the_higher_source_weight():
+def test_same_incident_keeps_the_higher_weight_or_first_event():
+    # test_same_incident_keeps_the_higher_source_weight
     result = _score(
         [
             _event(
@@ -82,9 +82,7 @@ def test_same_incident_keeps_the_higher_source_weight():
     assert len(result.factors) == 1
     assert result.factors[0].evidence == "공지"
     assert result.factors[0].rule_id == "N-003"
-
-
-def test_same_incident_and_weight_keeps_the_first_event():
+    # test_same_incident_and_weight_keeps_the_first_event
     result = _score(
         [
             _event("N-003", incident_key="same", evidence="먼저"),
@@ -108,12 +106,25 @@ def test_score_clamps_between_minus_and_plus_one_hundred():
     assert sum(factor.score for factor in negative.factors) == Decimal("-105")
 
 
-def test_no_events_holds():
+def test_no_events_or_blank_name_or_season_holds():
+    # test_no_events_holds
     result = _score([])
 
-    assert result.signal == "판단 보류"
+    assert result.signal == "근거 부족"
     assert result.score is None
     assert result.factors == ()
+    # test_blank_name_or_season_holds_without_using_events
+    event = _event("N-001")
+    blank_name = _score([event], player_name=" ")
+    blank_season = _score([event], season="")
+
+    assert blank_name.signal == "근거 부족"
+    assert blank_name.score is None
+    assert blank_name.factors == ()
+    assert blank_season.signal == "근거 부족"
+    assert blank_season.score is None
+    # 멘션뿐인 C-008도 작은 점수는 남긴다.
+    assert _score([_event("C-008")]).score == Decimal("2")
 
 
 def test_unknown_rule_and_excluded_rows_are_ignored():
@@ -132,18 +143,6 @@ def test_unknown_rule_and_excluded_rows_are_ignored():
     assert [factor.incident_key for factor in result.factors] == ["keep"]
 
 
-def test_blank_name_or_season_holds_without_using_events():
-    event = _event("N-001")
-    blank_name = _score([event], player_name=" ")
-    blank_season = _score([event], season="")
-
-    assert blank_name.signal == "판단 보류"
-    assert blank_name.score is None
-    assert blank_name.factors == ()
-    assert blank_season.signal == "판단 보류"
-    assert blank_season.score is None
-
-
 def test_ad_halves_influence_after_official_is_fixed_at_one():
     advertised = _score(
         [_event("C-001", source_tier="famous_creator", influence="very_high", is_ad=True)]
@@ -156,7 +155,8 @@ def test_ad_halves_influence_after_official_is_fixed_at_one():
     assert official_ad.score == Decimal("12.5")
 
 
-def test_future_valid_until_forces_full_recency():
+def test_valid_until_and_effective_at_set_the_recency_anchor():
+    # test_future_valid_until_forces_full_recency
     result = _score(
         [
             _event(
@@ -168,9 +168,7 @@ def test_future_valid_until_forces_full_recency():
     )
 
     assert result.score == Decimal("25")
-
-
-def test_valid_until_equal_to_now_uses_age():
+    # test_valid_until_equal_to_now_uses_age
     result = _score(
         [
             _event(
@@ -182,9 +180,7 @@ def test_valid_until_equal_to_now_uses_age():
     )
 
     assert result.score == Decimal("2.5")
-
-
-def test_effective_at_is_the_recency_anchor():
+    # test_effective_at_is_the_recency_anchor
     result = _score(
         [
             _event(
@@ -198,7 +194,7 @@ def test_effective_at_is_the_recency_anchor():
     assert result.score == Decimal("25")
 
 
-def test_naive_timestamp_drops_the_event():
+def test_naive_timestamp_is_read_as_korean_time():
     naive = _score([_event("N-003", observed_at=datetime(2026, 11, 14, 12))])
     mixed = _score(
         [
@@ -210,9 +206,9 @@ def test_naive_timestamp_drops_the_event():
         ]
     )
 
-    assert naive.signal == "판단 보류"
-    assert naive.score is None
-    assert mixed.score is None
+    # 한국 시각 12시는 UTC 3시이므로 9시간 지난 0.8배로 센다.
+    assert naive.score == Decimal("20")
+    assert mixed.score == Decimal("20")
 
 
 def test_zero_score_rule_stays_out_of_up_and_down_lists():
@@ -247,9 +243,8 @@ def test_signal_boundaries():
     assert _score([_event("N-002", incident_key="a"), _event("N-004", incident_key="b")]).score == Decimal("-60")
 
 
-@pytest.mark.parametrize(
-    ("age", "expected"),
-    [
+def test_recency_includes_the_boundary_and_steps_down_after_it():
+    cases = [
         (timedelta(hours=6), Decimal("25")),
         (timedelta(hours=6, seconds=1), Decimal("20")),
         (timedelta(hours=24), Decimal("20")),
@@ -258,12 +253,11 @@ def test_signal_boundaries():
         (timedelta(hours=72, seconds=1), Decimal("7.5")),
         (timedelta(days=7), Decimal("7.5")),
         (timedelta(days=7, seconds=1), Decimal("2.5")),
-    ],
-)
-def test_recency_includes_the_boundary_and_steps_down_after_it(age, expected):
-    result = _score([_event("N-003", observed_at=NOW - age)])
+    ]
+    for age, expected in cases:
+        result = _score([_event("N-003", observed_at=NOW - age)])
 
-    assert result.score == expected
+        assert result.score == expected, age
 
 
 def test_add_factor_rescores_hold_and_clamps_the_total():
