@@ -1,6 +1,6 @@
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -133,6 +133,11 @@ class ForecastFactor:
     source_label: str
     score: Decimal
     incident_key: str
+    # 아래는 사용자에게 보여 줄 풀어쓴 근거다. 점수 계산에는 쓰이지 않는다.
+    explanation: str = ""
+    impact: str = ""
+    source_quote: str = ""
+    breakdown: dict | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -140,6 +145,9 @@ class ForecastResult:
     signal: str
     score: Decimal | None
     factors: tuple[ForecastFactor, ...]
+    summary: str = ""
+    risks: tuple[str, ...] = ()
+    context: dict | None = field(default=None, compare=False)
 
     @property
     def up_factors(self) -> tuple[ForecastFactor, ...]:
@@ -158,6 +166,10 @@ class _ScoredEvent:
     source_label: str
     source_weight: Decimal
     score: Decimal
+    explanation: str = ""
+    impact: str = ""
+    source_quote: str = ""
+    breakdown: dict | None = None
 
 
 def hold_forecast() -> ForecastResult:
@@ -258,6 +270,17 @@ def _score_event(raw: object, now: datetime) -> _ScoredEvent | None:
     if influence is None:
         return _drop("영향력 오류", raw)
     score = (base * source_weight * recency * influence * relevance).quantize(_SCORE_QUANTUM)
+    breakdown = {
+        "base": decimal_text(base),
+        "source_tier": source_tier,
+        "source_weight": decimal_text(source_weight),
+        "recency": decimal_text(recency),
+        "influence_name": influence_name,
+        "influence": decimal_text(influence),
+        "relevance_name": relevance_name,
+        "relevance": decimal_text(relevance),
+        "is_ad": _truthy(raw.get("is_ad")),
+    }
     return _ScoredEvent(
         rule_id=rule_id,
         incident_key=incident_key,
@@ -265,7 +288,70 @@ def _score_event(raw: object, now: datetime) -> _ScoredEvent | None:
         source_label=raw.get("source_label") if isinstance(raw.get("source_label"), str) else "",
         source_weight=source_weight,
         score=score,
+        explanation=_clean_text(raw.get("explanation")),
+        impact=_clean_text(raw.get("impact")),
+        source_quote=_clean_text(raw.get("source_quote")),
+        breakdown=breakdown,
     )
+
+
+def _clean_text(value: object) -> str:
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+_TIER_LABELS = {
+    "official": "공식",
+    "api": "API 원문",
+    "famous_creator": "유명 크리에이터",
+    "general_creator": "일반 크리에이터",
+}
+_RELEVANCE_LABELS = {
+    "direct": "직접",
+    "same_player_season": "같은 선수·시즌",
+    "other_season": "다른 시즌",
+    "similar": "유사 선수",
+    "market": "시장 전체",
+}
+_INFLUENCE_LABELS = {"very_high": "매우 높음", "high": "높음", "normal": "보통", "low": "낮음"}
+_SIGNAL_BANDS = {
+    STRONG_UP: "60점 이상 구간",
+    UP: "30점 이상 60점 미만 구간",
+    WEAK_UP: "10점 이상 30점 미만 구간",
+    NEUTRAL: "-10점 초과 10점 미만 구간",
+    WEAK_DOWN: "-30점 초과 -10점 이하 구간",
+    DOWN: "-60점 초과 -30점 이하 구간",
+    STRONG_DOWN: "-60점 이하 구간",
+}
+
+
+def breakdown_text(breakdown: object) -> str:
+    # 점수가 어떤 곱으로 나왔는지 사람이 읽는 식으로 풀어 준다.
+    if not isinstance(breakdown, dict):
+        return ""
+    fixed = breakdown.get("fixed")
+    if isinstance(fixed, str) and fixed:
+        return f"고정 값 {fixed}"
+    try:
+        tier = _TIER_LABELS.get(breakdown["source_tier"], breakdown["source_tier"])
+        relevance = _RELEVANCE_LABELS.get(breakdown["relevance_name"], breakdown["relevance_name"])
+        influence = _INFLUENCE_LABELS.get(breakdown["influence_name"], breakdown["influence_name"])
+        text = (
+            f"기본 {breakdown['base']} × 출처({tier}) {breakdown['source_weight']}"
+            f" × 최신성 {breakdown['recency']}"
+            f" × 영향력({influence}) {breakdown['influence']}"
+            f" × 관련도({relevance}) {breakdown['relevance']}"
+        )
+    except KeyError:
+        return ""
+    if breakdown.get("is_ad") is True:
+        text += " (광고·협찬이라 영향력 절반 반영)"
+    return text
+
+
+def signal_band(score: Decimal | None) -> str:
+    if score is None:
+        return ""
+    return _SIGNAL_BANDS[_signal(score)]
 
 
 def _drop(reason: str, raw: dict) -> None:
@@ -358,6 +444,10 @@ def _factor(event: _ScoredEvent) -> ForecastFactor:
         source_label=event.source_label,
         score=event.score,
         incident_key=event.incident_key,
+        explanation=event.explanation,
+        impact=event.impact,
+        source_quote=event.source_quote,
+        breakdown=event.breakdown,
     )
 
 

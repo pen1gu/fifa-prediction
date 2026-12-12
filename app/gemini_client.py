@@ -52,6 +52,9 @@ _STRING_FIELDS = (
     "source_label",
 )
 _TIME_FIELDS = ("observed_at", "valid_until", "effective_at")
+# 사용자에게 보여 줄 풀어쓴 근거. 점수 계산에는 쓰이지 않는다.
+_DETAIL_FIELDS = ("explanation", "impact", "source_quote")
+_MAX_RISKS = 5
 _RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -71,12 +74,17 @@ _RESPONSE_SCHEMA = {
                     "is_ad": {"type": "BOOLEAN"},
                     "evidence": {"type": "STRING"},
                     "source_label": {"type": "STRING"},
+                    "explanation": {"type": "STRING"},
+                    "impact": {"type": "STRING"},
+                    "source_quote": {"type": "STRING"},
                 },
-                "required": list(_EVENT_FIELDS),
+                "required": list(_EVENT_FIELDS) + list(_DETAIL_FIELDS),
             },
-        }
+        },
+        "summary": {"type": "STRING"},
+        "risks": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
-    "required": ["events"],
+    "required": ["events", "summary", "risks"],
 }
 _NOTICE_SCHEMA = {
     "type": "OBJECT",
@@ -109,6 +117,16 @@ _NOTICE_SCHEMA = {
     },
     "required": ["summary", "periods", "items"],
 }
+
+
+class EventList(list):
+    """분류된 이벤트 목록. analysis에 종합 의견·위험을 담는다."""
+
+    analysis: dict
+
+    def __init__(self, items=(), analysis: dict | None = None):
+        super().__init__(items)
+        self.analysis = analysis if analysis is not None else {}
 
 
 class GeminiError(Exception):
@@ -242,7 +260,21 @@ def parse_events(payload: dict) -> list[dict]:
     kept = [event for event in parsed if event is not None]
     if len(kept) != len(parsed):
         logger.warning("Gemini 이벤트 %s건을 읽지 못해 뺐습니다.", len(parsed) - len(kept))
-    return kept
+    return EventList(kept, _parse_analysis(decoded))
+
+
+def _parse_analysis(decoded: dict) -> dict:
+    # 풀어쓴 근거는 덤이다. 빠지거나 모양이 달라도 분류 자체는 실패시키지 않는다.
+    summary = decoded.get("summary")
+    risks = decoded.get("risks")
+    return {
+        "summary": " ".join(summary.split()) if isinstance(summary, str) else "",
+        "risks": [
+            " ".join(item.split())
+            for item in (risks if isinstance(risks, list) else [])
+            if isinstance(item, str) and item.strip()
+        ][:_MAX_RISKS],
+    }
 
 
 def parse_interpretation(payload: dict) -> dict:
@@ -308,7 +340,10 @@ def _parse_event(event: object) -> dict | None:
         parsed[field] = value if isinstance(value, str) else None
     ad = event.get("is_ad")
     parsed["is_ad"] = ad is True or (isinstance(ad, str) and ad.strip().lower() == "true")
-    return {field: parsed[field] for field in _EVENT_FIELDS}
+    for field in _DETAIL_FIELDS:
+        value = event.get(field)
+        parsed[field] = " ".join(value.split()) if isinstance(value, str) else ""
+    return {field: parsed[field] for field in _EVENT_FIELDS + _DETAIL_FIELDS}
 
 
 def _notice_prompt(title: str, posted_at: datetime | None, body: str) -> str:

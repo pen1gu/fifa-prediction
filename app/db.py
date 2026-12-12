@@ -23,6 +23,7 @@ from sqlalchemy import (
     create_engine,
     func,
     insert,
+    inspect,
     nulls_last,
     select,
     text,
@@ -225,6 +226,8 @@ class Forecast(Base):
     score: Mapped[Decimal | None] = mapped_column(Numeric)
     factors: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # 종합 의견·위험·시세 요약 같은 풀어쓴 근거. 예전 행은 비어 있다.
+    detail: Mapped[dict | None] = mapped_column(JSON)
 
 
 class AppUser(Base):
@@ -573,6 +576,7 @@ class ForecastRow:
     score: Decimal | None
     factors: list
     created_at: datetime
+    detail: dict | None = None
 
 
 NOTICE_SCHEDULE_ID = 1
@@ -1103,6 +1107,7 @@ def insert_forecast(
     score: Decimal | None,
     factors: list,
     created_at: datetime,
+    detail: dict | None = None,
 ) -> None:
     engine = _current_engine()
     _ensure_schema(engine)
@@ -1114,6 +1119,7 @@ def insert_forecast(
             score=score,
             factors=factors,
             created_at=created_at,
+            detail=detail,
         )
         session.add(forecast)
         session.commit()
@@ -1136,6 +1142,7 @@ def list_forecasts(spid: int, strong: int, limit: int = 5) -> list[ForecastRow]:
             score=row.score,
             factors=list(row.factors) if isinstance(row.factors, list) else [],
             created_at=row.created_at,
+            detail=dict(row.detail) if isinstance(row.detail, dict) else None,
         )
         for row in found
     ]
@@ -1561,6 +1568,16 @@ def _tuple_to_player_row(row: tuple) -> PlayerRow:
 def _ensure_schema(engine: Engine) -> None:
     Base.metadata.create_all(engine)
     _repair_sqlite_forecast_id(engine)
+    _ensure_forecast_detail_column(engine)
+
+
+def _ensure_forecast_detail_column(engine: Engine) -> None:
+    # create_all은 이미 있는 테이블에 새 칼럼을 더하지 않으므로 직접 더한다.
+    columns = [column["name"] for column in inspect(engine).get_columns("forecasts")]
+    if "detail" in columns:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE forecasts ADD COLUMN detail JSON"))
 
 
 def _repair_sqlite_forecast_id(engine: Engine) -> None:

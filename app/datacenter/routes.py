@@ -50,7 +50,15 @@ from app.db import (
     list_talk_events,
     list_talk_quotes,
 )
-from app.forecast_rules import HOLD, RULE_LABELS, ForecastResult, decimal_text, hold_forecast
+from app.forecast_rules import (
+    HOLD,
+    RULE_LABELS,
+    ForecastResult,
+    breakdown_text,
+    decimal_text,
+    hold_forecast,
+    signal_band,
+)
 from app.gemini_client import (
     GeminiBusyError,
     GeminiConfigError,
@@ -410,10 +418,19 @@ def _save_forecast(spid: int, strong: int, result: ForecastResult) -> None:
                 "source_label": factor.source_label,
                 "score": decimal_text(factor.score),
                 "incident_key": factor.incident_key,
+                "explanation": factor.explanation,
+                "impact": factor.impact,
+                "source_quote": factor.source_quote,
+                "breakdown": factor.breakdown,
             }
             for factor in result.factors
         ],
         datetime.now(timezone.utc),
+        detail={
+            "summary": result.summary,
+            "risks": list(result.risks),
+            **(result.context or {}),
+        },
     )
 
 
@@ -423,6 +440,12 @@ def _forecast_payload(result: ForecastResult) -> dict:
         "score": None if result.score is None else _ui_decimal(result.score),
         "up_factors": [_factor_payload(factor) for factor in result.up_factors],
         "down_factors": [_factor_payload(factor) for factor in result.down_factors],
+        "band": signal_band(result.score),
+        "summary": result.summary,
+        "risks": list(result.risks),
+        "price": (result.context or {}).get("price"),
+        "judgments": (result.context or {}).get("judgments", []),
+        "alerts": (result.context or {}).get("alerts", []),
     }
 
 
@@ -433,6 +456,10 @@ def _factor_payload(factor) -> dict:
         "evidence": factor.evidence,
         "source_label": factor.source_label,
         "score": _ui_decimal(factor.score),
+        "explanation": factor.explanation,
+        "impact": factor.impact,
+        "source_quote": factor.source_quote,
+        "formula": breakdown_text(factor.breakdown),
     }
 
 

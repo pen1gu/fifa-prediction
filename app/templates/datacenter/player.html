@@ -398,47 +398,199 @@
                         result.appendChild(paragraph);
                     }
 
+                    function el(tag, className, text) {
+                        var node = document.createElement(tag);
+                        if (className) {
+                            node.className = className;
+                        }
+                        if (text != null && text !== "") {
+                            node.textContent = text;
+                        }
+                        return node;
+                    }
+
+                    function won(value) {
+                        return value == null ? "-" : Number(value).toLocaleString("ko-KR") + " BP";
+                    }
+
+                    function pctText(value) {
+                        if (value == null) {
+                            return "-";
+                        }
+                        return (String(value).charAt(0) === "-" ? "" : "+") + value + "%";
+                    }
+
+                    function section(title) {
+                        result.appendChild(el("h2", "dc-forecast-heading", title));
+                    }
+
                     function renderForecast(body) {
                         result.replaceChildren();
-                        var signal = document.createElement("p");
-                        signal.className = "dc-forecast-signal";
-                        signal.textContent = body.signal || "";
-                        result.appendChild(signal);
-                        if (body.score == null) {
-                            return;
+                        appendHeader(body);
+                        if (body.score != null) {
+                            appendContrib(body);
                         }
-                        var score = document.createElement("p");
-                        score.className = "dc-forecast-score";
-                        score.textContent = "종합 점수 " + body.score;
-                        result.appendChild(score);
+                        if (body.summary) {
+                            section("종합 의견");
+                            result.appendChild(el("p", "dc-forecast-summary", body.summary));
+                        }
+                        appendPrice(body.price, body.judgments, body.alerts);
                         appendFactors("상승 요인", body.up_factors);
                         appendFactors("하락 요인", body.down_factors);
+                        appendRisks(body.risks);
+                        result.appendChild(el("p", "dc-forecast-note", "점수는 규칙 엔진이 계산하고, Gemini는 공지·발언을 규칙에 분류하고 근거를 설명합니다. 참고용 전망이며 실제 시세와 다를 수 있습니다."));
+                    }
+
+                    function appendHeader(body) {
+                        var n = body.score == null ? null : parseFloat(body.score);
+                        var tone = n == null ? "hold" : (n >= 10 ? "up" : (n <= -10 ? "down" : "flat"));
+                        var head = el("div", "dc-fc-head dc-fc-" + tone);
+                        head.appendChild(el("span", "dc-fc-badge", body.signal || ""));
+                        if (n == null) {
+                            if (body.summary) {
+                                head.appendChild(el("p", "dc-fc-band", "시세에 반영할 공지·발언 근거가 없어 판단을 보류했습니다."));
+                            }
+                            result.appendChild(head);
+                            return;
+                        }
+                        var total = el("p", "dc-fc-total");
+                        total.appendChild(el("strong", "", (n > 0 ? "+" : "") + body.score));
+                        total.appendChild(el("span", "", " 점 (-100 ~ +100)"));
+                        head.appendChild(total);
+                        var pos = Math.max(-100, Math.min(100, n));
+                        var gauge = el("div", "dc-fc-gauge");
+                        gauge.setAttribute("role", "img");
+                        gauge.setAttribute("aria-label", "종합 점수 " + body.score + "점, 범위 -100에서 +100");
+                        var fill = el("div", "dc-fc-fill");
+                        fill.style.left = (pos < 0 ? (pos + 100) / 2 : 50) + "%";
+                        fill.style.width = (Math.abs(pos) / 2) + "%";
+                        gauge.appendChild(fill);
+                        [-60, -30, -10, 10, 30, 60].forEach(function (tick) {
+                            var mark = el("span", "dc-fc-tick");
+                            mark.style.left = ((tick + 100) / 2) + "%";
+                            gauge.appendChild(mark);
+                        });
+                        var marker = el("span", "dc-fc-marker");
+                        marker.style.left = ((pos + 100) / 2) + "%";
+                        gauge.appendChild(marker);
+                        head.appendChild(gauge);
+                        var scale = el("div", "dc-fc-scale");
+                        ["하락 -100", "0", "+100 상승"].forEach(function (text) {
+                            scale.appendChild(el("span", "", text));
+                        });
+                        head.appendChild(scale);
+                        if (body.band) {
+                            head.appendChild(el("p", "dc-fc-band", body.band + " · 구간 경계 -60 / -30 / -10 / +10 / +30 / +60"));
+                        }
+                        result.appendChild(head);
+                    }
+
+                    function appendContrib(body) {
+                        var rows = (body.up_factors || []).concat(body.down_factors || []);
+                        if (!rows.length) {
+                            return;
+                        }
+                        rows.sort(function (a, b) {
+                            return Math.abs(parseFloat(b.score)) - Math.abs(parseFloat(a.score));
+                        });
+                        section("점수 구성 (규칙별 기여)");
+                        var list = el("ul", "dc-fc-contrib");
+                        var sum = 0;
+                        rows.forEach(function (factor) {
+                            var value = parseFloat(factor.score);
+                            sum += value;
+                            var item = el("li", "dc-fc-row " + (value >= 0 ? "dc-fc-pos" : "dc-fc-neg"));
+                            item.appendChild(el("span", "dc-fc-name", factor.label || factor.rule_id));
+                            var track = el("span", "dc-fc-track");
+                            var bar = el("span", "dc-fc-bar");
+                            var width = Math.min(Math.abs(value), 100) / 2;
+                            bar.style.width = width + "%";
+                            bar.style.left = (value >= 0 ? 50 : 50 - width) + "%";
+                            track.appendChild(bar);
+                            item.appendChild(track);
+                            item.appendChild(el("span", "dc-fc-val", (value > 0 ? "+" : "") + String(factor.score)));
+                            list.appendChild(item);
+                        });
+                        result.appendChild(list);
+                        sum = Math.round(sum * 10000) / 10000;
+                        var text = "합계 " + (sum > 0 ? "+" : "") + sum;
+                        if (Math.abs(sum) > 100) {
+                            text += " → 상한 적용 " + body.score;
+                        }
+                        result.appendChild(el("p", "dc-fc-sum", text));
+                    }
+
+                    function appendPrice(price, judgments, alerts) {
+                        var lines = [];
+                        if (price && price.count) {
+                            lines.push("최근 " + price.count + "일 (" + price.from + " ~ " + price.to + ")");
+                            lines.push("현재가 " + won(price.current) + " · 기간 시작 " + won(price.start) + " 대비 " + pctText(price.change_pct));
+                            if (price.last_step_pct != null) {
+                                lines.push("직전 시세 대비 " + pctText(price.last_step_pct));
+                            }
+                            lines.push("최고 " + won(price.high) + " (" + price.high_date + ") · 최저 " + won(price.low) + " (" + price.low_date + ")");
+                        }
+                        (judgments || []).forEach(function (row) {
+                            lines.push("시세 판정 " + (row.judged_at || "").slice(0, 10) + " " + (row.verdict || "") + " " + pctText(row.pct));
+                        });
+                        (alerts || []).forEach(function (row) {
+                            lines.push("시세 알림 " + (row.created_at || "").slice(0, 10) + " " + (row.label || ""));
+                        });
+                        if (!lines.length) {
+                            return;
+                        }
+                        section("시세 흐름");
+                        var list = el("ul", "dc-forecast-lines");
+                        lines.forEach(function (line) {
+                            list.appendChild(el("li", "", line));
+                        });
+                        result.appendChild(list);
                     }
 
                     function appendFactors(title, factors) {
                         if (!factors || !factors.length) {
                             return;
                         }
-                        var heading = document.createElement("h2");
-                        heading.textContent = title;
-                        var list = document.createElement("ul");
-                        list.className = "dc-forecast-factors";
+                        section(title);
+                        var list = el("ul", "dc-forecast-factors");
                         factors.forEach(function (factor) {
-                            var item = document.createElement("li");
+                            var item = el("li", "dc-forecast-factor");
                             var score = String(factor.score);
-                            item.textContent = (factor.label || factor.rule_id) + " " + (score.charAt(0) === "-" ? score : "+" + score);
+                            var head = el("p", "dc-forecast-factor-head");
+                            head.appendChild(el("strong", "", (factor.label || factor.rule_id) + " " + (score.charAt(0) === "-" ? score : "+" + score)));
+                            head.appendChild(el("span", "dc-forecast-rule", factor.rule_id));
+                            item.appendChild(head);
                             if (factor.source_label) {
-                                var source = document.createElement("span");
-                                source.className = "dc-forecast-source";
-                                source.textContent = factor.source_label;
-                                item.appendChild(source);
+                                item.appendChild(el("span", "dc-forecast-source", "출처: " + factor.source_label));
                             }
-                            if (factor.evidence) {
-                                item.title = factor.evidence;
+                            if (factor.explanation) {
+                                item.appendChild(el("p", "dc-forecast-explain", factor.explanation));
+                            }
+                            if (factor.impact) {
+                                item.appendChild(el("p", "dc-forecast-impact", "예상 영향: " + factor.impact));
+                            }
+                            if (factor.source_quote) {
+                                item.appendChild(el("blockquote", "dc-forecast-quote", "\u201c" + factor.source_quote + "\u201d"));
+                            } else if (factor.evidence) {
+                                item.appendChild(el("p", "dc-forecast-evidence", "근거 문장: " + factor.evidence));
+                            }
+                            if (factor.formula) {
+                                item.appendChild(el("p", "dc-forecast-formula", "점수 계산: " + factor.formula + " = " + score));
                             }
                             list.appendChild(item);
                         });
-                        result.appendChild(heading);
+                        result.appendChild(list);
+                    }
+
+                    function appendRisks(risks) {
+                        if (!risks || !risks.length) {
+                            return;
+                        }
+                        section("불확실한 점");
+                        var list = el("ul", "dc-forecast-lines");
+                        risks.forEach(function (risk) {
+                            list.appendChild(el("li", "", risk));
+                        });
                         result.appendChild(list);
                     }
                 })();

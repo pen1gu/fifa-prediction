@@ -537,6 +537,10 @@ def test_model_score_is_replaced_by_the_engine(monkeypatch):
             "evidence": "판매 종료",
             "source_label": "공식 공지",
             "score": "25",
+            "explanation": "",
+            "impact": "",
+            "source_quote": "",
+            "formula": "기본 25 × 출처(공식) 1 × 최신성 1 × 영향력(매우 높음) 1 × 관련도(직접) 1",
         }
     ]
     assert body["down_factors"] == []

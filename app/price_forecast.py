@@ -1,7 +1,8 @@
 import json
 import re
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,6 +21,7 @@ from app.forecast_rules import (
     ForecastFactor,
     ForecastResult,
     add_factor,
+    decimal_text,
     hold_forecast,
     score_events,
 )
@@ -121,8 +123,13 @@ def build_prompt(context: dict) -> str:
 공식 공지는 official, API 원문은 api, 잘 알려진 유튜버는 famous_creator, 그 밖 확인된 크리에이터는 general_creator다.
 direct는 이 선수·이 시즌·이 강화, same_player_season은 같은 선수와 시즌이되 강화가 불분명한 경우, other_season은 같은 선수의 다른 시즌, similar는 대체에 가까운 다른 선수, market은 시장 전체 공급 사건, none은 특정할 수 없는 경우다.
 
-출력은 events 배열뿐이다. 각 항목의 필드는 rule_id, incident_key, source_tier, influence, relevance, observed_at, valid_until, effective_at, is_ad, evidence, source_label이다.
+출력은 events 배열과 summary, risks다. events 각 항목의 필드는 rule_id, incident_key, source_tier, influence, relevance, observed_at, valid_until, effective_at, is_ad, evidence, source_label, explanation, impact, source_quote다.
 evidence는 근거가 된 문장이고, source_label은 공지 제목이나 채널 이름이다.
+explanation은 이 규칙을 이 선수·시즌·강화에 왜 적용했는지 한국어 2~4문장으로 풀어 쓴다. 공지의 기간, 패키지, 대상 시즌 같은 구체 사실을 쓰고, prices에 시세 흐름이 있으면 그 흐름과 연결해라.
+impact는 시세가 어떤 경로(수요 증가, 공급 증가 등)로 어느 방향에 영향을 받는지 한국어 한 문장이다. 점수와 신호는 쓰지 마라.
+source_quote는 자료에 있는 원문 문구를 그대로 짧게 옮긴 것이다. 자료에 없으면 빈 문자열이다. 지어내지 마라.
+summary는 이 선수·강화의 시세 근거를 자료 안에서만 정리한 한국어 3~5문장이다. 점수, 신호 이름, 상승·하락 단정 표현을 쓰지 마라.
+risks는 결과가 틀릴 수 있는 불확실한 점이나 뒤집을 수 있는 요인을 한국어 문장 2~4개로 쓴다.
 
 자료:
 {material}
@@ -164,12 +171,77 @@ def forecast_player(player: dict, strong: int, *, now: datetime | None = None) -
     )
     context["prices"] = _price_material(player, strong)
     classified = classify_events(build_prompt(context))
+    analysis = getattr(classified, "analysis", None)
     result = score_events(classified, player_name=name, season=season, now=moment)
     # 최근 1주 판매 패키지에 요청 시즌이 있으면 공급 증가로 -12를 더한다.
     factor = _pack_season_factor(notices, season)
-    if factor is None:
+    if factor is not None:
+        result = add_factor(result, factor)
+    return _with_detail(result, context, analysis if isinstance(analysis, dict) else {})
+
+
+_DETAIL_ROWS = 3
+
+
+def _with_detail(result: ForecastResult, context: dict, analysis: dict) -> ForecastResult:
+    # 점수는 건드리지 않고, 사용자에게 보여 줄 풀어쓴 근거만 붙인다.
+    if not result.factors and not analysis:
         return result
-    return add_factor(result, factor)
+    summary = analysis.get("summary")
+    risks = analysis.get("risks")
+    detail = {
+        "price": _price_summary(context.get("prices")),
+        "judgments": _head(context.get("price_judgments")),
+        "alerts": _head(context.get("price_alerts")),
+    }
+    return replace(
+        result,
+        summary=summary if isinstance(summary, str) else "",
+        risks=tuple(item for item in risks if isinstance(item, str)) if isinstance(risks, list) else (),
+        context=detail,
+    )
+
+
+def _head(rows: object) -> list:
+    return list(rows)[:_DETAIL_ROWS] if isinstance(rows, list) else []
+
+
+def _percent_text(change: int, base: int) -> str | None:
+    if base <= 0:
+        return None
+    value = (Decimal(change) * 100 / Decimal(base)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return format(value, "f")
+
+
+def _price_summary(prices: object) -> dict:
+    # 이미 받아 둔 일별 시세에서 현재가, 기간 등락, 최고·최저를 계산한다. Gemini 숫자는 쓰지 않는다.
+    rows = [
+        item
+        for item in (prices if isinstance(prices, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("bp"), int) and isinstance(item.get("date"), str)
+    ]
+    if not rows:
+        return {"count": 0}
+    first, last = rows[0], rows[-1]
+    high = max(rows, key=lambda item: item["bp"])
+    low = min(rows, key=lambda item: item["bp"])
+    summary: dict = {
+        "count": len(rows),
+        "from": first["date"],
+        "to": last["date"],
+        "start": first["bp"],
+        "current": last["bp"],
+        "change_pct": _percent_text(last["bp"] - first["bp"], first["bp"]),
+        "high": high["bp"],
+        "high_date": high["date"],
+        "low": low["bp"],
+        "low_date": low["date"],
+        "last_step_pct": None,
+    }
+    if len(rows) >= 2:
+        summary["last_step_pct"] = _percent_text(last["bp"] - rows[-2]["bp"], rows[-2]["bp"])
+    return summary
+
 
 
 def _price_material(player: dict, strong: int) -> list[dict]:
@@ -601,6 +673,12 @@ def _pack_season_factor(notices, season: str) -> ForecastFactor | None:
         source_label=chosen.title,
         score=_PACK_SEASON_SCORE,
         incident_key="pack-season",
+        explanation=(
+            f"최근 1주 안에 올라온 판매 패키지·선수팩 구성에 {code} 시즌이 들어 있습니다. "
+            "패키지가 팔리면 이 시즌 카드가 시장에 더 풀릴 수 있어 공급 증가 쪽으로 반영했습니다."
+        ),
+        impact="공급이 늘어 시세에 하락 압력이 생길 수 있습니다.",
+        breakdown={"fixed": decimal_text(_PACK_SEASON_SCORE)},
     )
 
 
